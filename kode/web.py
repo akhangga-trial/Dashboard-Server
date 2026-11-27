@@ -432,6 +432,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply({"op": "logs", "source": q.get("src"), "lines": q.get("n")})
             return
+        if path == "/api/install":
+            if self.need_ctl():
+                self.ctl_reply({"op": "install_status"})
+            return
+        if path == "/api/install/job":
+            if self.need_ctl():
+                self.ctl_reply({"op": "install_job"})
+            return
+        if path == "/api/skill/search":
+            if self.need_ctl():
+                self.ctl_reply({"op": "skill_search", "system": q.get("s"), "q": q.get("q")})
+            return
         if path == "/api/agent/chat/status":
             if self.need_ctl():
                 self.ctl_reply({"op": "chat_status", "system": q.get("s"), "id": q.get("id")})
@@ -478,7 +490,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/stop-all": "stop_all", "/api/hermes/resume": "hermes_resume",
                    "/api/openclaw/link": "oc_link", "/api/session/archive": "session_archive",
                    "/api/cron/action": "cron_action", "/api/cron/save": "cron_save",
-                   "/api/skill": "skill_set"}
+                   "/api/skill": "skill_set", "/api/install": "install_start"}
             if path not in ops:
                 return self.send_json(404, {"error": "tidak ditemukan"})
             req["op"] = ops[path]

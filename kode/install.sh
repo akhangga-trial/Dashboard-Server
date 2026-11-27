@@ -9,12 +9,13 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 : "${CERT_SAN:?isi CERT_SAN di server.conf}" "${SSH_2FA:?isi SSH_2FA di server.conf}"
 
 id srvdash >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin srvdash
-command -v qrencode >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -q qrencode >/dev/null
+command -v qrencode >/dev/null 2>&1 || { apt-get update -q >/dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -y -q qrencode >/dev/null; }
 
 install -d -o root -g root -m 755 /opt/server-dash
 install -d -o root -g srvdash -m 750 /etc/server-dash
 install -d -o root -g root -m 700 /var/lib/server-dash
-install -o root -g root -m 644 "$SRC/collector.py" "$SRC/web.py" "$SRC/agentd.py" "$SRC/fileop.py" \
+install -d -o root -g root -m 700 /var/lib/server-dash/install
+install -o root -g root -m 644 "$SRC/collector.py" "$SRC/web.py" "$SRC/agentd.py" "$SRC/fileop.py" "$SRC/installer.py" \
   "$SRC/login.html" /opt/server-dash/
 # Perintah pemasangan kode HP yang ditampilkan di tab Agent.
 python3 - "$SRC/index.html" /opt/server-dash/index.html "$SSH_2FA" <<'PY'
@@ -76,10 +77,23 @@ RestartSec=5
 MemoryMax=512M
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/home/openclaw /home/hermes /var/lib/server-dash
+ReadWritePaths=-/home/openclaw -/home/hermes /var/lib/server-dash
 
 [Install]
 WantedBy=multi-user.target
+EOF
+
+# Pemasang alat dan skill. Dinyalakan agentd per pekerjaan; tidak dikurung ProtectSystem
+# karena apt dan npm menulis ke /usr dan /etc. Hanya menjalankan resep di installer.py.
+cat > /etc/systemd/system/server-dash-install@.service <<'EOF'
+[Unit]
+Description=Server dashboard - pemasang alat dan skill (%i)
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 /opt/server-dash/installer.py run %i
+RuntimeMaxSec=3600
+Nice=5
 EOF
 
 cat > /etc/systemd/system/server-dash-web.service <<'EOF'

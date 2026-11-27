@@ -10,12 +10,16 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import socketserver
 import subprocess
 import sys
 import threading
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import installer  # noqa: E402  daftar resep pemasangan
 
 SOCK = os.environ.get("SD_SOCK", "/run/server-dash-ctl/ctl.sock")
 FILEOP = "/opt/server-dash/fileop.py"
@@ -178,7 +182,11 @@ def discover():
             "main": bool(a.get("isDefault")),
             "paths": {n: os.path.join(ws, n) for n in files},
         })
-    # Hermes: profil bawaan + profil tambahan.
+    # Hermes: profil bawaan + profil tambahan. Dilewati bila Hermes belum dipasang.
+    try:
+        pwd.getpwnam("hermes")
+    except KeyError:
+        return agents
     base = "/home/hermes/.hermes"
     agents.append({
         "system": "hermes", "id": "default", "name": HERMES_DEFAULT_NAME, "emoji": "",
@@ -1826,6 +1834,241 @@ def op_skill_set(req):
     return {"ok": True, "note": note}
 
 
+# ---------- Pemasangan alat server dan skill agent ----------
+# agentd dikurung ProtectSystem=strict, jadi tidak memasang apa pun sendiri: ia menulis
+# permintaan ke installer.DIR lalu menyalakan server-dash-install@<id>.service.
+INST_UNIT = "server-dash-install@%s.service"
+INST_KEEP = 30
+inst_lock = threading.Lock()
+QUERY_RE = re.compile(r"^[\w .+#-]{1,60}$")
+_arch = []
+
+
+def server_arch():
+    if not _arch:
+        try:
+            _arch.append(subprocess.run(["dpkg", "--print-architecture"], capture_output=True,
+                                        timeout=10).stdout.decode().strip())
+        except Exception:
+            _arch.append("")
+    return _arch[0]
+
+
+def first_line(cmd, timeout=20):
+    try:
+        r = subprocess.run(["bash", "-c", cmd], stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=timeout, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp"})
+    except Exception:
+        return ""
+    out = r.stdout.decode("utf-8", "replace").strip().splitlines()
+    return out[0][:120] if r.returncode == 0 and out else ""
+
+
+def has_cmd(c):
+    return bool(shutil.which(c, path="/usr/local/bin:/usr/bin:/bin"))
+
+
+def tool_installed(t):
+    if "path" in t:
+        return os.path.exists(t["path"])
+    return all(has_cmd(c) for c in t["cmds"])
+
+
+def tool_version(t):
+    if "ver_file" in t:
+        try:
+            with open(t["ver_file"], encoding="utf-8") as f:
+                return str(json.load(f).get("displayVersion") or "")[:40]
+        except (OSError, ValueError, AttributeError):
+            return ""
+    return first_line(t["ver"])
+
+
+def tool_state(t):
+    d = {k: t.get(k) for k in ("id", "name", "desc")}
+    d["next"] = t.get("next", [])
+    d["installed"] = tool_installed(t)
+    # Sebagian: beberapa perintahnya sudah ada (misalnya python3 ada tapi pip3 belum).
+    d["lacking"] = [] if d["installed"] or "path" in t else [c for c in t["cmds"] if not has_cmd(c)]
+    if len(d["lacking"]) == len(t.get("cmds", [])):
+        d["lacking"] = []
+    d["available"] = not t.get("arch") or t["arch"] == server_arch()
+    d["version"] = tool_version(t) if d["installed"] or d["lacking"] else ""
+    d["missing"] = ([installer.TOOL[r]["name"] for r in t.get("requires", [])
+                     if not tool_installed(installer.TOOL[r])]
+                    + ["%s (dari Alat dasar)" % c for c in t.get("needs", []) if not has_cmd(c)])
+    return d
+
+
+def inst_path(job, ext):
+    return os.path.join(installer.DIR, job + ext)
+
+
+def inst_jobs():
+    try:
+        return sorted(f[:-5] for f in os.listdir(installer.DIR)
+                      if f.endswith(".json") and installer.JOB_RE.match(f[:-5]))
+    except OSError:
+        return []
+
+
+def job_info(job, tail=300):
+    try:
+        with open(inst_path(job, ".json")) as f:
+            req = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(inst_path(job, ".log"), encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()[-tail:]
+    except OSError:
+        lines = []
+    d = {"id": job, "label": req.get("label", ""), "kind": req.get("kind"), "tool": req.get("tool"),
+         "started": int(job) / 1000.0, "log": lines}
+    try:
+        with open(inst_path(job, ".result")) as f:
+            res = json.load(f)
+        d["state"] = "ok" if res.get("rc") == 0 else "failed"
+        d["ended"] = res.get("ended")
+    except (OSError, ValueError):
+        r = subprocess.run(["systemctl", "is-active", INST_UNIT % job], capture_output=True, timeout=10)
+        d["state"] = "running" if r.stdout.decode().strip() in ("active", "activating") else "stopped"
+    return d
+
+
+def last_job():
+    jobs_ = inst_jobs()
+    return job_info(jobs_[-1]) if jobs_ else None
+
+
+def op_install_status(req):
+    out = [None] * len(installer.TOOLS)
+
+    def one(i, t):
+        out[i] = tool_state(t)
+    ts = [threading.Thread(target=one, args=(i, t)) for i, t in enumerate(installer.TOOLS)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    oc = [{"id": a["id"], "name": a["name"]} for a in get_agents() if a["system"] == "openclaw"]
+    return {"tools": out, "job": last_job(), "oc_agents": oc}
+
+
+def op_install_job(req):
+    return {"job": last_job()}
+
+
+def op_install_start(req):
+    kind = req.get("kind")
+    if kind == "tool":
+        t = installer.TOOL.get(req.get("tool"))
+        if not t:
+            raise Err("alat tidak dikenal")
+        st = tool_state(t)
+        if st["installed"]:
+            raise Err("alat ini sudah terpasang")
+        if not st["available"]:
+            raise Err("alat ini tidak tersedia untuk server ini")
+        if st["missing"]:
+            raise Err("pasang dulu: " + ", ".join(st["missing"]))
+        job_req = {"kind": "tool", "tool": t["id"], "label": "Pasang " + t["name"]}
+    elif kind == "skill":
+        system, ref, target = req.get("system"), req.get("ref"), req.get("target")
+        if system == "openclaw":
+            if not tool_installed(installer.TOOL["openclaw"]):
+                raise Err("OpenClaw belum terpasang")
+            if target != "global":
+                names = {a["id"]: a["name"] for a in get_agents() if a["system"] == "openclaw"}
+                if target not in names:
+                    raise Err("agent tidak dikenal")
+                where = "agent " + names[target]
+            else:
+                where = "semua agent OpenClaw"
+        elif system == "hermes":
+            if not tool_installed(installer.TOOL["hermes"]):
+                raise Err("Hermes belum terpasang")
+            target, where = None, HERMES_DEFAULT_NAME + " (Hermes)"
+        else:
+            raise Err("sistem tidak dikenal")
+        job_req = {"kind": "skill", "system": system, "ref": ref, "target": target,
+                   "label": "Pasang skill %s untuk %s" % (ref, where)}
+    else:
+        raise Err("permintaan tidak sah")
+    if not installer.plan(job_req):
+        raise Err("nama skill tidak sah")
+    with inst_lock:
+        cur = last_job()
+        if cur and cur["state"] == "running":
+            raise Err("masih ada pemasangan yang berjalan: " + cur["label"])
+        os.makedirs(installer.DIR, mode=0o700, exist_ok=True)
+        job = str(int(time.time() * 1000))
+        with open(inst_path(job, ".json"), "w") as f:
+            json.dump(job_req, f)
+        r = subprocess.run(["systemctl", "start", "--no-block", INST_UNIT % job], capture_output=True, timeout=30)
+        if r.returncode != 0:
+            with open(inst_path(job, ".result"), "w") as f:
+                json.dump({"rc": -1, "ended": time.time()}, f)
+            print("galat menyalakan pemasang:", r.stderr.decode("utf-8", "replace")[-300:], flush=True)
+            raise Err("layanan pemasang tidak bisa dinyalakan")
+        for old in inst_jobs()[:-INST_KEEP]:
+            for ext in (".json", ".log", ".result"):
+                try:
+                    os.unlink(inst_path(old, ext))
+                except OSError:
+                    pass
+    print("pasang dimulai (%s): %s" % (job, job_req["label"]), flush=True)
+    return {"job": job_info(job)}
+
+
+def op_skill_search(req):
+    system, q = req.get("system"), req.get("q")
+    if not isinstance(q, str) or not QUERY_RE.match(q.strip()):
+        raise Err("kata pencarian tidak sah (huruf, angka, spasi; maks. 60)")
+    q = shlex.quote(q.strip())
+    out = []
+    if system == "openclaw":
+        if not tool_installed(installer.TOOL["openclaw"]):
+            raise Err("OpenClaw belum terpasang")
+        r = oc_cli("openclaw skills search %s --json --limit 25" % q, timeout=90)
+        try:
+            d = first_json(r.stdout)
+        except ValueError:
+            raise Err("pencarian ClawHub gagal")
+        for x in d.get("results") or []:
+            ref = str(x.get("installRef") or "")
+            sk = (x.get("native") or {}).get("skill") or {}
+            pub = x.get("publisher") or {}
+            reg, canon = str(x.get("registry") or ""), str(x.get("canonicalUrl") or "")
+            out.append({"ref": ref, "ok": bool(installer.OC_REF_RE.match(ref)),
+                        "name": str(x.get("displayName") or x.get("slug") or ref)[:80],
+                        "desc": str(x.get("summary") or "")[:500],
+                        "by": str(pub.get("displayName") or x.get("ownerHandle") or "")[:60],
+                        "official": bool(x.get("official")), "suspicious": bool(sk.get("isSuspicious")),
+                        "downloads": int(x.get("downloads") or 0),
+                        "installable": ((x.get("trust") or {}).get("installability") or "installable") == "installable",
+                        "url": reg + canon if reg.startswith("https://") and canon.startswith("/") else ""})
+    elif system == "hermes":
+        if not tool_installed(installer.TOOL["hermes"]):
+            raise Err("Hermes belum terpasang")
+        r = hm_cli("hermes skills search %s --json --limit 25" % q, timeout=120)
+        txt = r.stdout.decode("utf-8", "replace")
+        try:
+            lst = json.loads(txt[txt.index("["):])
+        except ValueError:
+            raise Err("pencarian skill Hermes gagal")
+        for x in lst:
+            ref = str(x.get("identifier") or "")
+            out.append({"ref": ref, "ok": bool(installer.HM_REF_RE.match(ref)),
+                        "name": str(x.get("name") or ref)[:80], "desc": str(x.get("description") or "")[:500],
+                        "by": str(x.get("source") or "")[:60], "trust": str(x.get("trust_level") or "")[:30],
+                        "installable": True, "official": x.get("trust_level") in ("official", "builtin"),
+                        "suspicious": False, "downloads": 0, "url": ""})
+    else:
+        raise Err("sistem tidak dikenal")
+    return {"results": out}
+
+
 OPS = {"oc_link": op_oc_link, "agents": op_agents, "agent": op_agent, "file_get": op_file_get,
        "file_put": op_file_put, "card_put": op_card_put, "version_get": op_version_get,
        "chat": op_chat, "chat_status": op_chat_status, "chat_send": op_chat_send,
@@ -1836,7 +2079,9 @@ OPS = {"oc_link": op_oc_link, "agents": op_agents, "agent": op_agent, "file_get"
        "hermes_resume": op_hermes_resume,
        "sessions": op_sessions, "session_archive": op_session_archive, "cron": op_cron,
        "cron_action": op_cron_action, "cron_save": op_cron_save, "logs": op_logs,
-       "skills": op_skills, "skill_set": op_skill_set}
+       "skills": op_skills, "skill_set": op_skill_set,
+       "install_status": op_install_status, "install_job": op_install_job,
+       "install_start": op_install_start, "skill_search": op_skill_search}
 
 
 class Handler(socketserver.StreamRequestHandler):

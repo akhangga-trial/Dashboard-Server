@@ -195,6 +195,7 @@ input[type=search],input[type=datetime-local]{font:inherit;color:inherit;backgro
     <button class="nv" data-v="cron"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>Tugas terjadwal</button>
     <button class="nv" data-v="log"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Log</button>
     <button class="nv" data-v="skill"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>Skills &amp; kanal</button>
+    <button class="nv" data-v="pasang"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>Pemasangan</button>
   </nav>
   <div class="sidesub">Dashboard bawaan</div>
   <a class="nv" href="/hermes/" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>Hermes ↗</a>
@@ -218,6 +219,7 @@ input[type=search],input[type=datetime-local]{font:inherit;color:inherit;backgro
   <section id="vCron" hidden></section>
   <section id="vLog" hidden></section>
   <section id="vSkill" hidden></section>
+  <section id="vPasang" hidden></section>
 
   <section id="vServer">
   <h2>Kondisi server</h2>
@@ -417,7 +419,8 @@ function when(t){return new Date(t*1000).toLocaleString('id-ID',{day:'numeric',m
 function statePill(run){var st=h('span','state');st.appendChild(h('span','dot '+(run?'ok':'down'),run?'✓':'✕'));st.appendChild(h('span',null,run?'Jalan':'Berhenti'));return st}
 
 var VIEWS={server:['vServer','Server',''],agents:['vAgents','Agent','agent'],rem:['vRem','Pekerjaan & rem','rem'],
-  sesi:['vSesi','Sesi','sesi'],cron:['vCron','Tugas terjadwal','cron'],log:['vLog','Log','log'],skill:['vSkill','Skills & kanal','skill']};
+  sesi:['vSesi','Sesi','sesi'],cron:['vCron','Tugas terjadwal','cron'],log:['vLog','Log','log'],skill:['vSkill','Skills & kanal','skill'],
+  pasang:['vPasang','Pemasangan','pasang']};
 function setView(name){
   Object.keys(VIEWS).forEach(function(k){$(VIEWS[k][0]).hidden=k!==name});
   Array.prototype.forEach.call(document.querySelectorAll('#nav .nv'),function(b){
@@ -426,7 +429,7 @@ function setView(name){
   menu(false);
 }
 function showTab(name){
-  clearTimeout(workTimer);clearTimeout(logTimer);
+  clearTimeout(workTimer);clearTimeout(logTimer);clearTimeout(pasangTimer);
   setView(name);
   history.replaceState(null,'',VIEWS[name][2]?'#'+VIEWS[name][2]:location.pathname);
   if(name==='agents')agentList();
@@ -435,6 +438,7 @@ function showTab(name){
   else if(name==='cron')cronView();
   else if(name==='log')logView();
   else if(name==='skill')skillView();
+  else if(name==='pasang')pasangView();
   else if(last)render(last);
 }
 Array.prototype.forEach.call(document.querySelectorAll('#nav .nv'),function(b){b.onclick=function(){showTab(b.dataset.v)}});
@@ -1161,9 +1165,129 @@ function skillView(){
   }).catch(function(e){loadErr(out,e)});
 }
 
+/* ---------- Pemasangan alat server dan skill agent ---------- */
+var pasangTimer=null;
+var SKILL_IDEAS=['pdf','browser','github','web search','excel','image','youtube','notion'];
+function pasangView(){
+  var box=$('vPasang');box.textContent='';
+  box.appendChild(h('p','note','Pasang alat yang dibutuhkan server dan agent, serta skill tambahan untuk agent. Dari sini hanya resep tetap yang bisa dijalankan, satu pemasangan dalam satu waktu, dan alat yang sudah terpasang tidak diperbarui.'));
+  var jobBox=h('div'),toolsOut=h('div'),skBox=h('div');
+  box.appendChild(h('h2',null,'Pemasangan terakhir'));box.appendChild(jobBox);
+  box.appendChild(h('h2',null,'Alat server'));box.appendChild(toolsOut);
+  box.appendChild(h('h2',null,'Skill agent'));box.appendChild(skBox);
+  toolsOut.appendChild(h('p','note','Memeriksa alat yang terpasang…'));
+  var state=null,running=false,btns=[],skDrawn=false;
+  function busy(){btns.forEach(function(b){b.disabled=running||b._off})}
+  function addBtn(b,off){b._off=!!off;btns.push(b);b.disabled=running||b._off;return b}
+  var ST={running:['Berjalan','lock'],ok:['Selesai','on'],failed:['Gagal','bad'],stopped:['Terhenti','bad']};
+  function drawJob(j){
+    running=!!j&&j.state==='running';busy();
+    jobBox.textContent='';
+    if(!j){jobBox.appendChild(h('p','note','Belum ada pemasangan dari dashboard.'));return}
+    var p=h('div','panel'),top=h('div','bar'),st=ST[j.state]||[j.state,'off'];
+    top.style.marginTop='0';top.appendChild(h('strong',null,j.label));top.appendChild(h('span','pill '+st[1],st[0]));
+    top.appendChild(h('span','note','Mulai '+dateStr(j.started)+(j.ended?' · selesai '+clock(j.ended):'')));p.appendChild(top);
+    var lg=h('pre','cmd',j.log.length?j.log.join('\n'):'Menunggu keluaran…');lg.style.maxHeight='360px';lg.style.marginTop='12px';p.appendChild(lg);
+    if(j.state==='stopped')p.appendChild(h('p','msg err','Pemasangan berhenti tanpa hasil (misalnya layanan dimatikan atau melewati batas 1 jam). Lihat log di atas.'));
+    if(j.state==='ok'&&j.kind==='tool'&&state){
+      var t=state.tools.filter(function(x){return x.id===j.tool})[0];
+      if(t&&t.next.length)nextSteps(p,t);
+    }
+    if(j.state==='ok'&&j.kind==='skill')p.appendChild(h('p','note','Skill dipakai mulai percakapan berikutnya. Nyala/matinya diatur di halaman Skills & kanal.'));
+    jobBox.appendChild(p);lg.scrollTop=lg.scrollHeight;
+  }
+  function nextSteps(p,t){
+    p.appendChild(h('div','hint','Penyiapan awal '+t.name+' (sekali saja, di terminal server; memasukkan login dan kunci di sana, bukan di sini):'));
+    p.appendChild(h('pre','cmd',t.next.join('\n')));
+  }
+  function poll(){
+    clearTimeout(pasangTimer);
+    api('/api/install/job').then(function(r){
+      if(!jobBox.isConnected)return;
+      var was=running;drawJob(r.job);
+      if(running)pasangTimer=setTimeout(poll,2000);else if(was)loadTools();
+    }).catch(function(e){if(jobBox.isConnected)pasangTimer=setTimeout(poll,5000)});
+  }
+  function start(body,btn,msg){
+    btn.disabled=true;msg.className='msg';msg.textContent='Memulai…';
+    api('/api/install',body).then(function(r){msg.textContent='';drawJob(r.job);jobBox.scrollIntoView({behavior:'smooth',block:'start'});poll()})
+    .catch(function(e){btn.disabled=running||btn._off;msg.className='msg err';msg.textContent=emsg(e)});
+  }
+  function drawTools(){
+    toolsOut.textContent='';btns=btns.filter(function(b){return b.isConnected});
+    var p=h('div','panel'),ul=h('ul','wl');p.appendChild(ul);toolsOut.appendChild(p);
+    state.tools.forEach(function(t){
+      var li=h('li'),top=h('div','bar');top.style.marginTop='0';
+      top.appendChild(h('strong',null,t.name));
+      var part=t.lacking.length>0;
+      top.appendChild(h('span','pill '+(t.installed?'on':part?'lock':t.available?'off':'bad'),t.installed?'Terpasang':part?'Sebagian':t.available?'Belum':'Tidak tersedia'));
+      if(t.version)top.appendChild(h('span','s',t.version));
+      if(part)top.appendChild(h('span','s','kurang: '+t.lacking.join(', ')));
+      li.appendChild(top);li.appendChild(h('div','s',t.desc));
+      if(!t.installed){
+        var lbl=part?'Lengkapi':'Pasang',bar=h('div','bar'),b=h('button','btn',lbl),m=h('span','msg');
+        var why=!t.available?'Tidak tersedia untuk arsitektur server ini.':t.missing.length?'Pasang dulu: '+t.missing.join(', ')+'.':'';
+        addBtn(b,!!why);bar.appendChild(b);bar.appendChild(m);if(why)bar.appendChild(h('span','note',why));
+        confirm2(b,lbl,'Memasang '+t.name+' sebagai root di server. Bisa makan waktu beberapa menit.',m,function(){start({kind:'tool',tool:t.id},b,m)});
+        li.appendChild(bar);
+      }else if(t.next.length){
+        var d=h('details'),sm=h('summary',null,'Penyiapan awal di terminal');d.appendChild(sm);d.appendChild(h('pre','cmd',t.next.join('\n')));li.appendChild(d);
+      }
+      ul.appendChild(li);
+    });
+    toolsOut.appendChild(h('p','note','Memperbarui alat yang sudah terpasang dilakukan di terminal (misalnya apt upgrade, npm install -g openclaw@latest, hermes update), supaya agent yang sedang berjalan tidak terganggu.'));
+  }
+  function drawSkills(){
+    skDrawn=true;skBox.textContent='';
+    skBox.appendChild(h('p','note','Skill memberi agent kemampuan baru. Skill buatan pihak lain bisa berisi instruksi dan skrip yang ikut dijalankan agent, jadi pasang hanya dari pembuat yang Anda percayai. Pemindai bawaan OpenClaw dan Hermes tetap berlaku; skill yang mereka blokir tidak dipaksa masuk.'));
+    var oc=state.tools.filter(function(x){return x.id==='openclaw'})[0],hm=state.tools.filter(function(x){return x.id==='hermes'})[0];
+    var opts=[];if(oc&&oc.installed)opts.push(['openclaw','OpenClaw (ClawHub)']);if(hm&&hm.installed)opts.push(['hermes','Hermes (skills.sh, GitHub, dll.)']);
+    if(!opts.length){skBox.appendChild(h('p','note','Pasang OpenClaw atau Hermes dulu.'));return}
+    var fb=h('div','bar filters'),sys=selBox(opts,'Sistem'),tg=selBox([['global','Semua agent OpenClaw']].concat(state.oc_agents.map(function(a){return [a.id,'Hanya '+a.name]})),'Pasang untuk');
+    var q=searchBox('Cari skill, misalnya pdf'),go=h('button','btn','Cari');
+    [sys,tg,q,go].forEach(function(x){fb.appendChild(x)});skBox.appendChild(fb);
+    var ideas=h('div','bar');ideas.appendChild(h('span','note','Contoh:'));
+    SKILL_IDEAS.forEach(function(w){var b=h('button','btn sec',w);b.onclick=function(){q.value=w;search()};ideas.appendChild(b)});skBox.appendChild(ideas);
+    var out=h('div');skBox.appendChild(out);
+    sys.onchange=function(){tg.hidden=sys.value!=='openclaw';out.textContent=''};sys.onchange();
+    q.onkeydown=function(e){if(e.key==='Enter')search()};go.onclick=search;
+    function search(){
+      var w=q.value.trim();if(!w)return;
+      out.textContent='';out.appendChild(h('p','note','Mencari "'+w+'"… (bisa sampai satu menit)'));go.disabled=true;
+      api('/api/skill/search?s='+sys.value+'&q='+encodeURIComponent(w)).then(function(r){
+        go.disabled=false;out.textContent='';
+        if(!r.results.length){out.appendChild(h('p','note','Tidak ada skill yang cocok.'));return}
+        var p=h('div','panel'),ul=h('ul','wl');p.appendChild(ul);out.appendChild(p);
+        var s0=sys.value,t0=tg.value;
+        r.results.forEach(function(x){
+          var li=h('li'),top=h('div','bar');top.style.marginTop='0';top.appendChild(h('strong',null,x.name));
+          if(x.official)top.appendChild(h('span','pill on','Resmi'));
+          if(x.trust&&!x.official)top.appendChild(h('span','pill off',x.trust));
+          if(x.suspicious)top.appendChild(h('span','pill bad','Mencurigakan'));
+          var meta=[];if(x.by)meta.push('oleh '+x.by);if(x.downloads)meta.push(x.downloads.toLocaleString('id-ID')+' unduhan');
+          if(meta.length)top.appendChild(h('span','s',meta.join(' · ')));li.appendChild(top);
+          if(x.desc)li.appendChild(h('div','s',x.desc));
+          var bar=h('div','bar'),b=h('button','btn sec','Pasang'),m=h('span','msg');bar.appendChild(h('code','s',x.ref));
+          if(x.url){var a=h('a',null,'Lihat ↗');a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';a.style.color='var(--ink)';bar.appendChild(a)}
+          var why=!x.ok?'Nama skill ini tidak bisa dipasang dari dashboard.':!x.installable?'Registry menandai skill ini belum bisa dipasang.':x.suspicious?'Ditandai mencurigakan; tidak dipasang dari dashboard.':'';
+          addBtn(b,!!why);bar.appendChild(b);bar.appendChild(m);if(why)bar.appendChild(h('span','note',why));
+          confirm2(b,'Pasang','Skill '+x.ref+' akan bisa dipakai agent. Pastikan Anda memercayai pembuatnya.',m,function(){start({kind:'skill',system:s0,ref:x.ref,target:s0==='openclaw'?t0:null},b,m)});
+          li.appendChild(bar);ul.appendChild(li);
+        });
+      }).catch(function(e){go.disabled=false;loadErr(out,e)});
+    }
+  }
+  function loadTools(){
+    api('/api/install').then(function(d){
+      if(!toolsOut.isConnected)return;state=d;drawTools();drawJob(d.job);if(!skDrawn)drawSkills();if(running)poll();
+    }).catch(function(e){loadErr(toolsOut,e)});
+  }
+  loadTools();
+}
+
 (function(){
   if(location.hash==='#rem'){showTab('rem');return}
-  var hv={'#sesi':'sesi','#cron':'cron','#log':'log','#skill':'skill'}[location.hash];
+  var hv={'#sesi':'sesi','#cron':'cron','#log':'log','#skill':'skill','#pasang':'pasang'}[location.hash];
   if(hv){showTab(hv);return}
   var m=location.hash.match(/^#agent(?:\/([a-z]+)\/([a-z0-9_-]+))?$/);
   if(!m)return;
