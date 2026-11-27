@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Pengumpul data dashboard server. Jalan sebagai root, hanya MEMBACA.
+
+Menulis /run/server-dash/status.json tiap beberapa detik. Layanan web
+(user srvdash, tanpa hak khusus) hanya membaca file itu.
+Status layanan agent dibaca dari cgroup, tanpa menyentuh agent-nya.
+"""
+import collections
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import time
+
+OUT = "/run/server-dash/status.json"
+INTERVAL = 5
+HIST = 120  # 120 x 5 detik = 10 menit
+
+# (user, unit, nama tampil, keterangan)
+USER_UNITS = [
+    ("openclaw", "openclaw-gateway.service", "OpenClaw Gateway", "Agent Himura"),
+    ("openclaw", "syncthing.service", "Syncthing", "Sinkron wiki ke PC"),
+    ("hermes", "hermes-gateway.service", "Hermes Gateway", "Agent Flash"),
+    ("hermes", "hermes-dashboard.service", "Hermes Dashboard", "Port 9119, hanya lokal"),
+]
+SYSTEM_UNITS = [
+    ("ssh.service", "SSH", "Akses jarak jauh"),
+    ("fail2ban.service", "fail2ban", "Pemblokir percobaan login"),
+    ("ufw.service", "Firewall", "ufw"),
+]
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def cpu_times():
+    line = read("/proc/stat").splitlines()[0].split()[1:]
+    v = [int(x) for x in line]
+    idle = v[3] + (v[4] if len(v) > 4 else 0)
+    return sum(v[:8]), idle
+
+
+def meminfo():
+    d = {}
+    for line in read("/proc/meminfo").splitlines():
+        k, _, rest = line.partition(":")
+        d[k] = int(rest.split()[0]) * 1024
+    total = d.get("MemTotal", 0)
+    avail = d.get("MemAvailable", 0)
+    return total, total - avail
+
+
+def net_bytes():
+    rx = tx = 0
+    for line in read("/proc/net/dev").splitlines()[2:]:
+        name, _, rest = line.partition(":")
+        if name.strip() == "lo":
+            continue
+        f = rest.split()
+        rx += int(f[0])
+        tx += int(f[8])
+    return rx, tx
+
+
+def user_unit(user, unit):
+    try:
+        uid = pwd.getpwnam(user).pw_uid
+    except KeyError:
+        return {"running": False}
+    base = "/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/%s" % (uid, uid, unit)
+    procs = read(base + "/cgroup.procs")
+    if not procs or not procs.strip():
+        return {"running": False}
+    info = {"running": True, "procs": len(procs.split())}
+    cur = read(base + "/memory.current")
+    if cur:
+        info["mem"] = int(cur)
+    mx = read(base + "/memory.max")
+    if mx and mx.strip() != "max":
+        info["mem_max"] = int(mx)
+    try:
+        info["since"] = int(os.stat(base).st_ctime)
+    except OSError:
+        pass
+    return info
+
+
+def system_units():
+    names = [u[0] for u in SYSTEM_UNITS]
+    try:
+        out = subprocess.run(["systemctl", "is-active"] + names, capture_output=True,
+                             text=True, timeout=10).stdout.split()
+    except Exception:
+        out = []
+    res = []
+    for i, (unit, name, desc) in enumerate(SYSTEM_UNITS):
+        state = out[i] if i < len(out) else "unknown"
+        res.append({"name": name, "desc": desc, "owner": "sistem", "running": state == "active"})
+    return res
+
+
+def fail2ban():
+    try:
+        out = subprocess.run(["fail2ban-client", "status", "sshd"], capture_output=True,
+                             text=True, timeout=10).stdout
+    except Exception:
+        return None
+    d = {}
+    for line in out.splitlines():
+        if ":" not in line:
+            continue
+        k, _, v = line.partition(":")
+        k = k.strip("|-` \t")
+        v = v.strip()
+        if k == "Currently banned":
+            d["banned_now"] = int(v)
+        elif k == "Total banned":
+            d["banned_total"] = int(v)
+        elif k == "Total failed":
+            d["failed_total"] = int(v)
+    return d or None
+
+
+def main():
+    hist = collections.deque(maxlen=HIST)
+    prev_cpu = cpu_times()
+    prev_net = net_bytes()
+    prev_t = time.time()
+    f2b = None
+    f2b_t = 0
+    sysu = []
+    sysu_t = 0
+    hostname = os.uname().nodename
+    ncpu = os.cpu_count() or 1
+    while True:
+        time.sleep(INTERVAL)
+        now = time.time()
+        dt = max(now - prev_t, 0.001)
+
+        total, idle = cpu_times()
+        dtot = total - prev_cpu[0]
+        cpu = 0.0 if dtot <= 0 else max(0.0, min(100.0, 100.0 * (1 - (idle - prev_cpu[1]) / dtot)))
+        prev_cpu = (total, idle)
+
+        rx, tx = net_bytes()
+        rx_rate = max(0, (rx - prev_net[0]) / dt)
+        tx_rate = max(0, (tx - prev_net[1]) / dt)
+        prev_net = (rx, tx)
+        prev_t = now
+
+        mem_total, mem_used = meminfo()
+        du = shutil.disk_usage("/")
+        up = float(read("/proc/uptime").split()[0])
+
+        if now - sysu_t > 30:
+            sysu = system_units()
+            sysu_t = now
+        if now - f2b_t > 60:
+            f2b = fail2ban()
+            f2b_t = now
+
+        services = []
+        for user, unit, name, desc in USER_UNITS:
+            s = user_unit(user, unit)
+            s.update({"name": name, "desc": desc, "owner": user})
+            services.append(s)
+        services.extend(sysu)
+
+        mem_pct = 100.0 * mem_used / mem_total if mem_total else 0.0
+        hist.append([int(now), round(cpu, 1), round(mem_pct, 1)])
+
+        data = {
+            "ts": int(now),
+            "host": hostname,
+            "ncpu": ncpu,
+            "cpu": round(cpu, 1),
+            "load": [round(x, 2) for x in os.getloadavg()],
+            "mem": {"total": mem_total, "used": mem_used},
+            "disk": {"total": du.total, "used": du.used},
+            "uptime": int(up),
+            "net": {"rx": int(rx_rate), "tx": int(tx_rate)},
+            "services": services,
+            "fail2ban": f2b,
+            "reboot_required": os.path.exists("/var/run/reboot-required"),
+            "interval": INTERVAL,
+            "history": list(hist),
+        }
+        tmp = OUT + ".tmp"
+        try:
+            with open(tmp, "w") as f:
+                json.dump(data, f, separators=(",", ":"))
+            os.replace(tmp, OUT)
+        except OSError as e:
+            print("gagal menulis status:", e, flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,5 @@
+# Salin ke server.conf lalu isi sesuai server Anda. server.conf tidak masuk git.
+# Alamat yang dimuat sertifikat HTTPS buatan sendiri.
+CERT_SAN="IP:203.0.113.10,IP:192.168.1.10"
+# Perintah yang ditampilkan di tab Agent untuk memasang kode HP.
+SSH_2FA="ssh -t root@203.0.113.10 server-dash-2fa"

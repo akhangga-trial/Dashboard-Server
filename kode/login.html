@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Masuk · Server hermes</title>
+<style>
+:root{color-scheme:dark;--page:#041c1c;--surface:#062626;--ink:#ffe6cb;--ink2:rgba(255,230,203,.72);--border:rgba(255,230,203,.22);--crit:#ff8a7a}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--page) radial-gradient(ellipse at 50% -10%,rgba(255,189,56,.10),transparent 60%);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+form{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--border);padding:28px 24px}
+h1{font-size:20px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;line-height:1.05;margin:0 0 6px}
+p{margin:0 0 22px;color:var(--ink2);font-size:14px}
+label{display:block;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink2);margin-bottom:6px}
+input{width:100%;padding:10px 12px;font:inherit;color:inherit;background:var(--page);border:1px solid var(--border);border-radius:0}
+input::placeholder{color:rgba(255,230,203,.45)}
+input:focus-visible,button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+button{width:100%;margin-top:18px;padding:10px 12px;font:600 13px/1.4 ui-monospace,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--page);background:var(--ink);border:0;cursor:pointer}
+#msg{margin:0 0 16px;font-size:14px;color:var(--crit)}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1>Server<br>hermes</h1>
+  <p>Masukkan password dashboard.</p>
+  <div id="msg" role="alert"></div>
+  <label for="pw">Password</label>
+  <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+  <label for="code" style="margin-top:14px">Kode dari aplikasi autentikator</label>
+  <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6 angka, kosongkan bila belum dipasang">
+  <button type="submit">Masuk</button>
+</form>
+<script>
+var e=new URLSearchParams(location.search).get('e');
+var m={1:'Password atau kode salah.',2:'Terlalu banyak percobaan gagal. Coba lagi dalam 15 menit.',3:'Password dashboard belum dibuat di server.'};
+if(m[e])document.getElementById('msg').textContent=m[e];
+</script>
+</body>
+</html>

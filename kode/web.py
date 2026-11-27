@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Layanan web dashboard server: HTTPS + login (password + kode sekali pakai).
+Jalan sebagai user srvdash, tanpa hak khusus.
+
+Status server dibaca dari /run/server-dash/status.json. Kendali agent diteruskan
+ke agentd lewat soket lokal; layanan ini sendiri tidak bisa menyentuh berkas agent.
+"""
+import base64
+import hashlib
+import hmac
+import http.server
+import json
+import os
+import secrets
+import select
+import socket
+import ssl
+import struct
+import threading
+import time
+import urllib.parse
+
+PORT = int(os.environ.get("SD_PORT", "8443"))
+BIND = os.environ.get("SD_BIND", "0.0.0.0")
+BASE = "/opt/server-dash"
+CONF = os.environ.get("SD_CONF", "/etc/server-dash")
+STATUS = "/run/server-dash/status.json"
+CTL_SOCK = os.environ.get("SD_SOCK", "/run/server-dash-ctl/ctl.sock")
+SESSION_TTL = 7 * 24 * 3600
+MAX_FAILS = 5
+LOCK_WINDOW = 15 * 60
+MAX_JSON = 700 * 1024
+
+# Dashboard bawaan Hermes dan OpenClaw Control (keduanya hanya di 127.0.0.1)
+# diteruskan di bawah /hermes/ dan /openclaw/, hanya untuk sesi yang masuk dengan
+# kode HP. Hermes tidak tahu awalannya (dibuang, diberi tahu lewat
+# X-Forwarded-Prefix); OpenClaw diatur dengan gateway.controlUi.basePath=/openclaw,
+# jadi alamatnya diteruskan utuh dan tanpa header X-Forwarded-* apa pun.
+PROXIES = {
+    "/hermes": {"addr": ("127.0.0.1", int(os.environ.get("SD_HERMES_PORT", "9119"))),
+                "strip": True, "name": "Dashboard Hermes", "unit": "hermes-dashboard",
+                "frame": "SAMEORIGIN"},
+    "/openclaw": {"addr": ("127.0.0.1", int(os.environ.get("SD_OPENCLAW_PORT", "18789"))),
+                  "strip": False, "name": "OpenClaw Control", "unit": "openclaw-gateway",
+                  "frame": None},
+}
+PROXY_MAX_BODY = 64 * 1024 * 1024
+# Header yang tidak diteruskan ke Hermes (diganti atau memang per-sambungan).
+DROP_REQ = {"host", "connection", "keep-alive", "proxy-authorization", "proxy-connection", "te",
+            "trailer", "transfer-encoding", "upgrade", "origin", "referer", "cookie", "forwarded",
+            "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-prefix",
+            "x-real-ip", "expect"}
+DROP_RES = {"connection", "keep-alive", "strict-transport-security", "x-content-type-options",
+            "referrer-policy"}
+
+sessions = {}  # token -> (kedaluwarsa, boleh_kendali)
+fails = {}
+last_step = [0]
+lock = threading.Lock()
+
+SEC_HEADERS = [
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "same-origin"),
+    ("Cache-Control", "no-store"),
+    ("Strict-Transport-Security", "max-age=31536000"),
+    ("Content-Security-Policy",
+     "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+     "connect-src 'self'; img-src data:; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+]
+
+
+def read_file(path, mode="rb"):
+    try:
+        with open(path, mode) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def check_password(pw):
+    rec = read_file(os.path.join(CONF, "passwd"), "r")
+    if not rec:
+        return None  # belum dibuat
+    try:
+        algo, iters, salt, digest = rec.strip().split("$")
+        calc = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(iters))
+        return algo == "pbkdf2_sha256" and hmac.compare_digest(calc.hex(), digest)
+    except Exception:
+        return False
+
+
+def totp_secret():
+    rec = read_file(os.path.join(CONF, "totp"), "r")
+    return rec.strip() if rec and rec.strip() else None
+
+
+def totp_code(secret, step):
+    key = base64.b32decode(secret, casefold=True)
+    h = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    o = h[-1] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+def check_totp(secret, code, now):
+    code = "".join(c for c in code if c.isdigit())
+    if len(code) != 6:
+        return False
+    step = int(now) // 30
+    try:
+        for s in (step - 1, step, step + 1):
+            if hmac.compare_digest(totp_code(secret, s), code):
+                with lock:
+                    if s <= last_step[0]:
+                        return False  # kode yang sama tidak bisa dipakai dua kali
+                    last_step[0] = s
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def locked(ip, now):
+    with lock:
+        lst = [t for t in fails.get(ip, []) if now - t < LOCK_WINDOW]
+        fails[ip] = lst
+        return len(lst) >= MAX_FAILS
+
+
+def ctl(req):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(240)  # hitung pemakaian token bisa lebih dari satu menit
+    try:
+        s.connect(CTL_SOCK)
+        s.sendall(json.dumps(req).encode("utf-8"))
+        s.shutdown(socket.SHUT_WR)
+        chunks = []
+        while True:
+            b = s.recv(65536)
+            if not b:
+                break
+            chunks.append(b)
+        return json.loads(b"".join(chunks).decode("utf-8"))
+    except Exception:
+        return {"error": "layanan kendali agent tidak menjawab"}
+    finally:
+        s.close()
+
+
+def proxy_prefix(path):
+    for p in PROXIES:
+        if path == p or path.startswith(p + "/") or path.startswith(p + "?"):
+            return p
+    return None
+
+
+def pump(src, dst):
+    """Salin byte dari src ke dst sampai src menutup."""
+    try:
+        while True:
+            b = src.recv(65536)
+            if not b:
+                break
+            dst.sendall(b)
+    except OSError:
+        pass
+
+
+def tunnel(client, back):
+    """Salin dua arah (WebSocket) dalam satu thread; client adalah soket TLS."""
+    try:
+        while True:
+            if client.pending():
+                ready = [client]
+            else:
+                ready = select.select([client, back], [], [], 3600)[0]
+                if not ready:
+                    break
+            if client in ready:
+                b = client.recv(65536)
+                if not b:
+                    break
+                back.sendall(b)
+            if back in ready:
+                b = back.recv(65536)
+                if not b:
+                    break
+                client.sendall(b)
+    except (OSError, ValueError):
+        pass
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "srv"
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+    timeout = 20
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def send_body(self, code, body, ctype="text/html; charset=utf-8", extra=()):
+        if isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in SEC_HEADERS:
+            self.send_header(k, v)
+        for k, v in extra:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, code, obj):
+        self.send_body(code, json.dumps(obj), "application/json")
+
+    def redirect(self, where, extra=()):
+        self.send_body(303, b"", extra=[("Location", where)] + list(extra))
+
+    def token(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "sd_session":
+                return v
+        return None
+
+    def session(self):
+        tok = self.token()
+        if not tok:
+            return None
+        now = time.time()
+        with lock:
+            s = sessions.get(tok)
+            if s and s[0] > now:
+                return s
+            sessions.pop(tok, None)
+        return None
+
+    def same_origin(self):
+        site = self.headers.get("Sec-Fetch-Site")
+        if site:
+            return site in ("same-origin", "none")
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        return urllib.parse.urlsplit(origin).netloc == self.headers.get("Host", "")
+
+    def need_ctl(self):
+        s = self.session()
+        if not s:
+            self.send_json(401, {"error": "login"})
+            return False
+        if not s[1]:
+            self.send_json(403, {"error": "2fa"})
+            return False
+        return True
+
+    def ctl_reply(self, req):
+        res = ctl(req)
+        self.send_json(400 if "error" in res else 200, res)
+
+    def proxy(self, prefix):
+        """Teruskan satu permintaan ke dashboard di belakang `prefix`, lalu tutup sambungan."""
+        cfg = PROXIES[prefix]
+        host = "%s:%d" % cfg["addr"]
+        self.close_connection = True
+        path = self.path.split("?", 1)[0]
+        s = self.session()
+        if not s:
+            if self.command == "GET" and self.headers.get("Sec-Fetch-Mode", "navigate") == "navigate":
+                return self.redirect("/login")
+            return self.send_json(401, {"error": "login"})
+        if not s[1]:
+            return self.send_body(403, cfg["name"] + " hanya untuk login dengan kode HP. "
+                                  "Pasang kode HP dengan server-dash-2fa, lalu keluar dan masuk lagi.",
+                                  "text/plain; charset=utf-8")
+        upgrade = self.headers.get("Upgrade", "").lower() == "websocket"
+        if path == prefix and not upgrade:
+            return self.redirect(prefix + "/" + ("?" + self.path.split("?", 1)[1] if "?" in self.path else ""))
+        if (upgrade or self.command not in ("GET", "HEAD")) and not self.same_origin():
+            return self.send_body(400, b"Permintaan ditolak", "text/plain; charset=utf-8")
+        if self.headers.get("Transfer-Encoding"):
+            return self.send_body(411, b"Perlu Content-Length", "text/plain; charset=utf-8")
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            n = -1
+        if n < 0 or n > PROXY_MAX_BODY:
+            return self.send_body(413, b"Kiriman terlalu besar", "text/plain; charset=utf-8")
+
+        target = (self.path[len(prefix):] or "/") if cfg["strip"] else self.path
+        lines = ["%s %s HTTP/1.1" % (self.command, target), "Host: " + host]
+        if cfg["strip"]:
+            lines.append("X-Forwarded-Prefix: " + prefix)
+        for k, v in self.headers.items():
+            if k.lower() not in DROP_REQ and "\r" not in v and "\n" not in v:
+                lines.append("%s: %s" % (k, v))
+        if self.headers.get("Origin"):
+            lines.append("Origin: http://" + host)
+        # Cookie sesi dashboard ini tidak ikut diteruskan.
+        cookies = [c.strip() for c in self.headers.get("Cookie", "").split(";")
+                   if c.strip() and c.strip().partition("=")[0] != "sd_session"]
+        if cookies:
+            lines.append("Cookie: " + "; ".join(cookies))
+        lines.append("Connection: Upgrade" if upgrade else "Connection: close")
+        if upgrade:
+            lines.append("Upgrade: websocket")
+
+        client = self.connection
+        try:
+            back = socket.create_connection(cfg["addr"], timeout=10)
+        except OSError:
+            return self.send_body(502, "%s tidak menjawab. Periksa layanan %s." % (cfg["name"], cfg["unit"]),
+                                  "text/plain; charset=utf-8")
+        try:
+            back.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+            left = n
+            while left > 0:
+                b = self.rfile.read(min(left, 65536))
+                if not b:
+                    return
+                back.sendall(b)
+                left -= len(b)
+            back.settimeout(600)
+            head = b""
+            while b"\r\n\r\n" not in head:
+                b = back.recv(65536)
+                if not b:
+                    break
+                head += b
+                if len(head) > 256 * 1024:
+                    break
+            if b"\r\n\r\n" not in head:
+                return self.send_body(502, b"Jawaban tidak sah", "text/plain; charset=utf-8")
+            head, _, rest = head.partition(b"\r\n\r\n")
+            hl = head.decode("latin-1").split("\r\n")
+            switched = upgrade and hl[0].split(" ")[1:2] == ["101"]
+            out = [hl[0]]
+            framed = False
+            for line in hl[1:]:
+                name = line.partition(":")[0].strip().lower()
+                if name not in DROP_RES:
+                    out.append(line)
+                    framed = framed or name == "x-frame-options"
+            if cfg["frame"] and not framed and not switched:
+                out.append("X-Frame-Options: " + cfg["frame"])  # boleh ditempel, hanya oleh halaman ini sendiri
+            out += ["X-Content-Type-Options: nosniff", "Referrer-Policy: same-origin",
+                    "Strict-Transport-Security: max-age=31536000",
+                    "Connection: Upgrade" if switched else "Connection: close"]
+            self.wfile.flush()
+            client.settimeout(120)
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            for opt, val in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 20), ("TCP_KEEPCNT", 3)):
+                if hasattr(socket, opt):
+                    client.setsockopt(socket.IPPROTO_TCP, getattr(socket, opt), val)
+            client.sendall(("\r\n".join(out) + "\r\n\r\n").encode("latin-1") + rest)
+            if switched:
+                back.settimeout(120)
+                tunnel(client, back)
+            else:
+                pump(back, client)
+        except OSError:
+            pass
+        finally:
+            back.close()
+
+    def do_OTHER(self):
+        if proxy_prefix(self.path):
+            return self.proxy(proxy_prefix(self.path))
+        self.close_connection = True
+        self.send_body(405, b"Tidak didukung", "text/plain; charset=utf-8")
+
+    do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_OTHER
+
+    def do_GET(self):
+        if proxy_prefix(self.path):
+            return self.proxy(proxy_prefix(self.path))
+        path, _, query = self.path.partition("?")
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(query).items()}
+        if path == "/":
+            if not self.session():
+                return self.redirect("/login")
+            page = read_file(os.path.join(BASE, "index.html"))
+            return self.send_body(200, page or b"index.html tidak ada")
+        if path == "/login":
+            if self.session():
+                return self.redirect("/")
+            page = read_file(os.path.join(BASE, "login.html"))
+            return self.send_body(200, page or b"login.html tidak ada")
+        if path == "/api/status":
+            if not self.session():
+                return self.send_json(401, {"error": "login"})
+            data = read_file(STATUS)
+            if data is None:
+                return self.send_json(503, {"error": "nodata"})
+            return self.send_body(200, data, "application/json")
+        if path == "/api/me":
+            s = self.session()
+            if not s:
+                return self.send_json(401, {"error": "login"})
+            return self.send_json(200, {"ctl": s[1]})
+        if path == "/api/agents":
+            if self.need_ctl():
+                self.ctl_reply({"op": "agents", "refresh": q.get("refresh") == "1"})
+            return
+        if path == "/api/agent":
+            if self.need_ctl():
+                self.ctl_reply({"op": "agent", "system": q.get("s"), "id": q.get("id")})
+            return
+        if path == "/api/agent/file":
+            if self.need_ctl():
+                self.ctl_reply({"op": "file_get", "system": q.get("s"), "id": q.get("id"), "name": q.get("n")})
+            return
+        if path == "/api/agent/chat":
+            if self.need_ctl():
+                self.ctl_reply({"op": "chat", "system": q.get("s"), "id": q.get("id")})
+            return
+        if path == "/api/usage":
+            if self.need_ctl():
+                self.ctl_reply({"op": "usage", "refresh": q.get("refresh") == "1"})
+            return
+        if path == "/api/agent/model":
+            if self.need_ctl():
+                self.ctl_reply({"op": "model", "system": q.get("s"), "id": q.get("id")})
+            return
+        if path in ("/api/archives", "/api/work", "/api/sessions", "/api/cron", "/api/skills"):
+            if self.need_ctl():
+                self.ctl_reply({"op": path[5:]})
+            return
+        if path == "/api/logs":
+            if self.need_ctl():
+                self.ctl_reply({"op": "logs", "source": q.get("src"), "lines": q.get("n")})
+            return
+        if path == "/api/agent/chat/status":
+            if self.need_ctl():
+                self.ctl_reply({"op": "chat_status", "system": q.get("s"), "id": q.get("id")})
+            return
+        if path == "/api/agent/version":
+            if self.need_ctl():
+                self.ctl_reply({"op": "version_get", "system": q.get("s"), "id": q.get("id"),
+                                "name": q.get("n"), "ts": q.get("ts")})
+            return
+        self.send_body(404, b"Tidak ditemukan", "text/plain; charset=utf-8")
+
+    def do_POST(self):
+        if proxy_prefix(self.path):
+            return self.proxy(proxy_prefix(self.path))
+        path = self.path.split("?", 1)[0]
+        is_api = path.startswith("/api/")
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            n = -1
+        if n < 0 or n > (MAX_JSON if is_api else 4096) or not self.same_origin():
+            self.close_connection = True
+            return self.send_body(400, b"Permintaan ditolak", "text/plain; charset=utf-8")
+        body = self.rfile.read(n).decode("utf-8", "replace")
+        ip = self.client_address[0]
+        now = time.time()
+
+        if is_api:
+            if self.headers.get("X-Dash") != "1":
+                return self.send_json(400, {"error": "permintaan ditolak"})
+            if not self.need_ctl():
+                return
+            try:
+                req = json.loads(body)
+                if not isinstance(req, dict):
+                    raise ValueError
+            except ValueError:
+                return self.send_json(400, {"error": "permintaan tidak sah"})
+            ops = {"/api/agent/file": "file_put", "/api/agent/card": "card_put",
+                   "/api/agent/chat": "chat_send", "/api/agent/model": "model_set",
+                   "/api/sub/create": "sub_create", "/api/sub/rename": "sub_rename",
+                   "/api/sub/archive": "sub_archive", "/api/sub/restore": "sub_restore",
+                   "/api/agent/handoff": "handoff_set", "/api/approval": "approval_resolve",
+                   "/api/stop-all": "stop_all", "/api/hermes/resume": "hermes_resume",
+                   "/api/openclaw/link": "oc_link", "/api/session/archive": "session_archive",
+                   "/api/cron/action": "cron_action", "/api/cron/save": "cron_save",
+                   "/api/skill": "skill_set"}
+            if path not in ops:
+                return self.send_json(404, {"error": "tidak ditemukan"})
+            req["op"] = ops[path]
+            return self.ctl_reply(req)
+
+        if path == "/logout":
+            tok = self.token()
+            with lock:
+                sessions.pop(tok, None)
+            return self.redirect("/login", [("Set-Cookie", "sd_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")])
+
+        if path == "/login":
+            if locked(ip, now):
+                print("login ditolak (terkunci) dari", ip, flush=True)
+                return self.redirect("/login?e=2")
+            form = urllib.parse.parse_qs(body)
+            ok = check_password(form.get("password", [""])[0])
+            if ok is None:
+                return self.redirect("/login?e=3")
+            secret = totp_secret()
+            if secret:
+                # Kode dicek hanya bila password benar, supaya kode tidak "terpakai" oleh tebakan.
+                ok = ok and check_totp(secret, form.get("code", [""])[0], now)
+            if not ok:
+                time.sleep(0.7)
+                with lock:
+                    fails.setdefault(ip, []).append(now)
+                print("login gagal dari", ip, flush=True)
+                return self.redirect("/login?e=1")
+            tok = secrets.token_urlsafe(32)
+            with lock:
+                fails.pop(ip, None)
+                for k in [k for k, v in sessions.items() if v[0] < now]:
+                    del sessions[k]
+                sessions[tok] = (now + SESSION_TTL, bool(secret))
+            print("login berhasil dari", ip, "(dengan kode HP)" if secret else "(tanpa kode HP, hanya tampilan)", flush=True)
+            cookie = "sd_session=%s; Path=/; Max-Age=%d; HttpOnly; Secure; SameSite=Strict" % (tok, SESSION_TTL)
+            return self.redirect("/", [("Set-Cookie", cookie)])
+
+        self.send_body(404, b"Tidak ditemukan", "text/plain; charset=utf-8")
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 32
+
+    def __init__(self, addr, handler, ctx):
+        self.ctx = ctx
+        super().__init__(addr, handler)
+
+    # Jabat tangan TLS dilakukan di thread masing-masing sambungan, supaya satu
+    # klien yang lambat tidak menahan klien lain.
+    def process_request_thread(self, request, client_address):
+        try:
+            request.settimeout(10)
+            request = self.ctx.wrap_socket(request, server_side=True)
+        except Exception:
+            try:
+                request.close()
+            except Exception:
+                pass
+            return
+        super().process_request_thread(request, client_address)
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+def main():
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(os.path.join(CONF, "cert.pem"), os.path.join(CONF, "key.pem"))
+    srv = Server((BIND, PORT), Handler, ctx)
+    print("dashboard jalan di port", PORT, flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

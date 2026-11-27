@@ -1,0 +1,6 @@
+# Catatan operasional berisi alamat dan rincian server: tetap lokal.
+TUTORIAL.md
+# Nilai khusus server.
+kode/server.conf
+__pycache__/
+*.pyc
