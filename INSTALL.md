@@ -114,9 +114,13 @@ belum. Urutan yang disarankan:
 Tiap tombol meminta konfirmasi (tekan dua kali). Keluaran pemasangan tampil langsung di bagian
 **Pemasangan terakhir**. Hanya satu pemasangan berjalan dalam satu waktu, dengan batas 1 jam.
 
-Dari halaman ini alat hanya dipasang, tidak diperbarui. Memperbarui dilakukan di terminal supaya
-agent yang sedang berjalan tidak terganggu: `apt upgrade`, `npm install -g openclaw@latest`,
-`sudo -iu hermes hermes update`.
+OpenClaw yang sudah terpasang punya tombol **Perbarui**. Tombol Perbarui di OpenClaw Control
+sendiri gagal (`EACCES`), karena berjalan sebagai user `openclaw`, sedangkan paket npm global
+milik root. Tombol di dashboard memperbarui paketnya sebagai root, lalu menjalankan
+`openclaw update repair`, `openclaw doctor --fix --non-interactive`, dan menyalakan gateway lagi
+sebagai user `openclaw`. Agent berhenti menjawab beberapa menit selama pembaruan.
+
+Alat lain diperbarui di terminal: `sudo apt upgrade`, `sudo -iu hermes hermes update`.
 
 ### Penyiapan awal agent (sekali, di terminal)
 

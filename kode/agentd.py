@@ -114,15 +114,24 @@ def gateway_running(system):
         return False
 
 
-def swr(state, build, ttl, force=False):
+def swr(state, build, ttl, force=False, fresh=False):
     """Kembalikan data tersimpan seketika. Kalau sudah lebih tua dari ttl detik,
     segarkan di latar supaya pengguna tidak menunggu perintah CLI yang lambat
-    (openclaw agents list butuh sekitar 13 detik). force=True menunggu data baru."""
+    (tiap perintah openclaw butuh 5-13 detik). force=True selalu membuat data baru;
+    fresh=True menunggu sampai data tidak lebih tua dari ttl (memakai hasil penyegaran
+    latar yang sedang berjalan bila ada). Data yang ditandai dirty (setelah ada
+    perubahan dari dashboard) selalu dibuat ulang sebelum dikembalikan."""
     lock = state["lock"]
-    if force or state["data"] is None:
+    if force or fresh or state["data"] is None or state["dirty"]:
         with lock:
-            if force or state["data"] is None:
-                state["data"] = build()
+            if (force or state["data"] is None or state["dirty"]
+                    or time.time() - state["t"] > ttl):
+                state["dirty"] = False
+                try:
+                    state["data"] = build()
+                except Exception:
+                    state["dirty"] = state["data"] is not None
+                    raise
                 state["t"] = time.time()
             return state["data"]
     if time.time() - state["t"] > ttl:
@@ -146,7 +155,67 @@ def swr(state, build, ttl, force=False):
 
 
 def new_state():
-    return {"t": 0, "data": None, "lock": threading.Lock(), "guard": threading.Lock(), "busy": False}
+    return {"t": 0, "data": None, "lock": threading.Lock(), "guard": threading.Lock(), "busy": False,
+            "dirty": False}
+
+
+def cached(state, build, ttl, req):
+    """swr untuk satu tab dashboard. Jawaban membawa age (detik) dan stale; bila stale,
+    halaman menampilkan data ini dulu lalu meminta ulang dengan fresh=1."""
+    d = swr(state, build, ttl, bool(req.get("refresh")), bool(req.get("fresh")))
+    if d.get("errors"):
+        # Data yang sebagian gagal dibaca cepat dianggap basi supaya segera dicoba lagi.
+        state["t"] = min(state["t"], time.time() - ttl + 5)
+    age = time.time() - state["t"]
+    out = dict(d)
+    out["age"], out["stale"] = int(age), age > ttl
+    return out
+
+
+def par(*fns):
+    """Jalankan beberapa fungsi bersamaan; hasilnya [(True, nilai) | (False, galat)]."""
+    res = [None] * len(fns)
+
+    def go(i, f):
+        try:
+            res[i] = (True, f())
+        except Exception as e:
+            res[i] = (False, e)
+    ts = [threading.Thread(target=go, args=(i, f), daemon=True) for i, f in enumerate(fns)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    return res
+
+
+# Tembolok tab: work (Kerja), sessions, cron, skills; chat per agent; log per sumber.
+VIEW_TTL = {"work": 15, "sessions": 60, "cron": 60, "skills": 300, "chat": 30, "logs": 8}
+vstate = {k: new_state() for k in ("work", "sessions", "cron", "skills")}
+keyed_lock = threading.Lock()
+keyed = {}
+hm_conf = {}            # kunci config Hermes -> (waktu, nilai)
+hm_conf_lock = threading.Lock()
+HM_CONF_TTL = 300
+
+
+def keyed_state(kind, key):
+    with keyed_lock:
+        return keyed.setdefault((kind, key), new_state())
+
+
+def invalidate(kinds=None):
+    """Tandai tembolok basi setelah perubahan; pembacaan berikutnya menunggu data baru."""
+    for k, s in vstate.items():
+        if kinds is None or k in kinds:
+            s["dirty"] = s["data"] is not None
+    with keyed_lock:
+        for (k, _), s in keyed.items():
+            if kinds is None or k in kinds:
+                s["dirty"] = s["data"] is not None
+    if kinds is None or "model" in kinds:
+        with hm_conf_lock:
+            hm_conf.clear()
 
 
 def discover():
@@ -465,6 +534,7 @@ def chat_worker(a, text, key):
     except Exception as e:
         print("galat chat:", repr(e), flush=True)
         state, err = "error", "galat di server"
+    invalidate({"chat", "work", "sessions"})
     with jlock:
         jobs[key] = {"state": state, "error": err, "started": t0, "ended": time.time()}
     print("chat %s/%s: %d karakter -> %s, %d dtk" % (a["system"], a["id"], len(text), state,
@@ -473,7 +543,7 @@ def chat_worker(a, text, key):
 
 def op_chat(req):
     a = chat_agent(req)
-    d = chat_history(a)
+    d = cached(keyed_state("chat", a["id"]), lambda: chat_history(a), VIEW_TTL["chat"], req)
     d["job"] = job_public((a["system"], a["id"]))
     d["shared"] = a["channel"] == "Telegram"
     return d
@@ -649,10 +719,18 @@ def hermes_usage():
 
 
 def hermes_get(key):
+    with hm_conf_lock:
+        hit = hm_conf.get(key)
+    if hit and time.time() - hit[0] < HM_CONF_TTL:
+        return hit[1]
     r = hm_cli("hermes config get " + key, timeout=40)
     lines = [x.strip() for x in r.stdout.decode("utf-8", "replace").splitlines() if x.strip()]
     v = lines[-1] if lines and r.returncode == 0 else ""
-    return v if MODEL_RE.match(v) else ""
+    v = v if MODEL_RE.match(v) else ""
+    if r.returncode == 0:
+        with hm_conf_lock:
+            hm_conf[key] = (time.time(), v)
+    return v
 
 
 def quota_lines():
@@ -1097,11 +1175,14 @@ def hermes_paused():
 
 
 def op_work(req):
+    return cached(vstate["work"], build_work, VIEW_TTL["work"], req)
+
+
+def build_work():
     names = {x["id"]: x["name"] for x in get_agents() if x["system"] == "openclaw"}
     out = {"running": [], "handoffs": [], "approvals": [], "errors": []}
-    try:
-        ss = oc_sessions()
-    except Exception:
+    (ok_s, ss), (ok_a, ap) = par(oc_sessions, lambda: oc_cli("openclaw approvals pending --json", timeout=60))
+    if not ok_s:
         ss = []
         out["errors"].append("Daftar sesi OpenClaw tidak terbaca.")
     week = time.time() - 7 * 86400
@@ -1128,8 +1209,9 @@ def op_work(req):
                                        "kind": "Pesan dari dashboard", "label": "", "updated": j["started"],
                                        "active": True, "status": "running"})
     try:
-        r = oc_cli("openclaw approvals pending --json", timeout=60)
-        for p in first_json(r.stdout).get("approvals") or []:
+        if not ok_a:
+            raise ap
+        for p in first_json(ap.stdout).get("approvals") or []:
             if not isinstance(p, dict) or not APPROVAL_RE.match(str(p.get("id", ""))):
                 continue
             detail = {k: p[k] for k in p if k != "id" and isinstance(p[k], (str, int, float, bool))}
@@ -1386,11 +1468,16 @@ def strip_private(rows):
 
 
 def op_sessions(req):
+    return cached(vstate["sessions"], build_sessions, VIEW_TTL["sessions"], req)
+
+
+def build_sessions():
     out, errors = [], []
-    for label, fn in (("OpenClaw", oc_session_rows), ("Hermes", hm_session_rows)):
-        try:
-            out += fn()
-        except Exception as e:
+    for label, (ok, v) in zip(("OpenClaw", "Hermes"), par(oc_session_rows, hm_session_rows)):
+        if ok:
+            out += v
+        else:
+            e = v
             print("galat sesi %s: %r" % (label, e), flush=True)
             errors.append("Sesi %s tidak terbaca%s." % (label, ": " + str(e) if isinstance(e, Err) else ""))
     out.sort(key=lambda r: -(r["updated"] or 0))
@@ -1516,11 +1603,16 @@ def hm_jobs():
 
 
 def op_cron(req):
+    return cached(vstate["cron"], build_cron, VIEW_TTL["cron"], req)
+
+
+def build_cron():
     jobs, errors = [], []
-    for label, fn in (("OpenClaw", oc_jobs), ("Hermes", hm_jobs)):
-        try:
-            jobs += fn()
-        except Exception as e:
+    for label, (ok, v) in zip(("OpenClaw", "Hermes"), par(oc_jobs, hm_jobs)):
+        if ok:
+            jobs += v
+        else:
+            e = v
             print("galat tugas terjadwal %s: %r" % (label, e), flush=True)
             errors.append("Tugas terjadwal %s tidak terbaca%s." % (label, ": " + str(e) if isinstance(e, Err) else ""))
     agents = [{"system": a["system"], "id": a["id"], "name": a["name"]} for a in get_agents()
@@ -1676,6 +1768,10 @@ def op_logs(req):
     n = max(20, min(n, 1000))
     if src not in LOG_SOURCES:
         raise Err("sumber log tidak dikenal")
+    return cached(keyed_state("logs", (src, n)), lambda: build_logs(src, n), VIEW_TTL["logs"], req)
+
+
+def build_logs(src, n):
     rows = []
     if src == "openclaw":
         r = oc_cli("openclaw logs --json --plain --limit %d" % n, timeout=60)
@@ -1790,15 +1886,26 @@ def channels():
 
 
 def op_skills(req):
+    st = vstate["skills"]
+    # Skill yang baru dipasang lewat halaman Pemasangan harus langsung tampil.
+    j = last_job()
+    if j and j.get("ended") and j["ended"] > st["t"] and st["data"] is not None:
+        st["dirty"] = True
+    return cached(st, build_skills, VIEW_TTL["skills"], req)
+
+
+def build_skills():
     res, errors = {}, []
-    for key, label, fn in (("openclaw", "OpenClaw", oc_skills), ("hermes", "Hermes", hm_skills)):
-        try:
-            res[key] = fn()
-        except Exception as e:
+    r_oc, r_hm, r_ch = par(oc_skills, hm_skills, channels)
+    for key, label, (ok, v) in (("openclaw", "OpenClaw", r_oc), ("hermes", "Hermes", r_hm)):
+        if ok:
+            res[key] = v
+        else:
+            e = v
             print("galat skills %s: %r" % (label, e), flush=True)
             res[key] = []
             errors.append("Skills %s tidak terbaca%s." % (label, ": " + str(e) if isinstance(e, Err) else ""))
-    ch, e2 = channels()
+    ch, e2 = r_ch[1] if r_ch[0] else ([], ["Kanal tidak terbaca."])
     return {"openclaw": res["openclaw"], "hermes": res["hermes"], "channels": ch, "errors": errors + e2}
 
 
@@ -1897,7 +2004,45 @@ def tool_state(t):
     d["missing"] = ([installer.TOOL[r]["name"] for r in t.get("requires", [])
                      if not tool_installed(installer.TOOL[r])]
                     + ["%s (dari Alat dasar)" % c for c in t.get("needs", []) if not has_cmd(c)])
+    d["can_update"] = bool(t.get("update")) and d["installed"]
+    d["latest"] = latest_version(t) if d["can_update"] else ""
+    d["outdated"] = bool(d["latest"]) and ver_tuple(d["latest"]) > ver_tuple(d["version"])
     return d
+
+
+VER_RE = re.compile(r"\d+(?:\.\d+)+")
+
+
+def ver_tuple(s):
+    m = VER_RE.search(s or "")
+    return tuple(int(x) for x in m.group(0).split(".")) if m else ()
+
+
+def latest_version(t):
+    """Versi terbaru di registry (npm view butuh 1-3 detik), disimpan satu jam. Kunjungan
+    pertama tidak menunggu: hasilnya dicari di latar dan tampil saat halaman dimuat ulang."""
+    st = keyed_state("latest", t["id"])
+
+    def build():
+        v = first_line(t["latest"], timeout=30)
+        return {"v": v if VER_RE.fullmatch(v or "") else ""}
+    if st["data"] is None:
+        if not st["busy"]:
+            st["busy"] = True
+
+            def bg():
+                try:
+                    swr(st, build, 3600)
+                except Exception:
+                    pass
+                finally:
+                    st["busy"] = False
+            threading.Thread(target=bg, daemon=True).start()
+        return ""
+    try:
+        return swr(st, build, 3600)["v"]
+    except Exception:
+        return ""
 
 
 def inst_path(job, ext):
@@ -1973,6 +2118,14 @@ def op_install_start(req):
         if st["missing"]:
             raise Err("pasang dulu: " + ", ".join(st["missing"]))
         job_req = {"kind": "tool", "tool": t["id"], "label": "Pasang " + t["name"]}
+    elif kind == "update":
+        t = installer.TOOL.get(req.get("tool"))
+        if not t or not t.get("update"):
+            raise Err("alat ini tidak bisa diperbarui dari dashboard")
+        if not tool_installed(t):
+            raise Err("alat ini belum terpasang")
+        job_req = {"kind": "update", "tool": t["id"], "label": "Perbarui " + t["name"]}
+        keyed_state("latest", t["id"])["dirty"] = True
     elif kind == "skill":
         system, ref, target = req.get("system"), req.get("ref"), req.get("target")
         if system == "openclaw":
@@ -2082,6 +2235,9 @@ OPS = {"oc_link": op_oc_link, "agents": op_agents, "agent": op_agent, "file_get"
        "skills": op_skills, "skill_set": op_skill_set,
        "install_status": op_install_status, "install_job": op_install_job,
        "install_start": op_install_start, "skill_search": op_skill_search}
+READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status", "usage", "model",
+            "archives", "work", "sessions", "cron", "logs", "skills", "install_status",
+            "install_job", "skill_search"}
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -2092,7 +2248,11 @@ class Handler(socketserver.StreamRequestHandler):
             fn = OPS.get(req.get("op"))
             if not fn:
                 raise Err("perintah tidak dikenal")
-            res = fn(req)
+            try:
+                res = fn(req)
+            finally:
+                if req.get("op") not in READ_OPS:
+                    invalidate()  # perubahan dari dashboard: tab lain memuat data baru
         except Err as e:
             res = {"error": str(e)}
         except Exception as e:
@@ -2117,7 +2277,9 @@ def main():
     os.makedirs(VERS, mode=0o700, exist_ok=True)
     # Panaskan data yang lambat dibuat supaya kunjungan pertama ke tab Agent tidak menunggu.
     def warm():
-        for fn in (get_agents, oc_models, lambda: op_usage({})):
+        for fn in (get_agents, oc_models, lambda: op_usage({}), lambda: op_work({}),
+                   lambda: op_sessions({}), lambda: op_cron({}), lambda: op_skills({}),
+                   lambda: [latest_version(t) for t in installer.TOOLS if t.get("update")]):
             try:
                 fn()
             except Exception as e:

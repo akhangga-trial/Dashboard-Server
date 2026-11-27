@@ -413,6 +413,13 @@ function api(path,body){
     return r.json().then(function(j){if(!r.ok||j.error)throw new Error(j.error||'gagal');return j});
   });
 }
+// Data dari tembolok tampil seketika; bila basi (stale), diminta ulang dengan fresh=1 lalu digambar lagi.
+function addq(p,k){return p+(p.indexOf('?')<0?'?':'&')+k}
+function swrGet(path,cb,force){
+  return api(force?addq(path,'refresh=1'):path).then(function(d){cb(d);
+    if(d&&d.stale)return api(addq(path,'fresh=1')).then(cb,function(){});
+  });
+}
 function emsg(e){return ERR[e.message]||('Gagal: '+e.message)}
 function qs(a){return 's='+encodeURIComponent(a.system)+'&id='+encodeURIComponent(a.id)}
 function when(t){return new Date(t*1000).toLocaleString('id-ID',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
@@ -647,18 +654,19 @@ function chatPanel(d,body){
     setBusy(false);
     if(j&&j.state==='error')say('err','Pesan terakhir gagal: '+j.error);
   }
-  function load(quiet){
+  function load(quiet,force){
     if(!quiet)say('','Memuat percakapan…');
-    return api('/api/agent/chat?'+qs(d)).then(function(r){
+    var first=true;
+    return swrGet('/api/agent/chat?'+qs(d),function(r){
       draw(r.messages,r.more);
       note.textContent=r.shared
         ?'Ini percakapan utama '+d.name+', sama dengan percakapan Telegram-nya: pesan Anda di Telegram ikut tampil di sini, dan '+d.name+' mengingat keduanya. Jawaban atas pesan yang dikirim dari sini hanya tampil di sini, tidak dikirim ke Telegram.'
         :'Percakapan ini hanya ada di dashboard.';
       if(!quiet)say('','');
-      job(r.job);
+      if(first)job(r.job);
       if(!d.running)say('err','Agent sedang berhenti, pesan tidak bisa dikirim.');
-      return true;
-    }).catch(function(e){say('err',emsg(e));return false});
+      first=false;
+    },force).then(function(){return true}).catch(function(e){say('err',emsg(e));return false});
   }
   function poll(){
     clearTimeout(timer);
@@ -682,7 +690,7 @@ function chatPanel(d,body){
     }).catch(function(e){setBusy(false);say('err',emsg(e))});
   }
   sd.onclick=send;
-  rl.onclick=function(){load()};
+  rl.onclick=function(){load(false,true)};
   ta.onkeydown=function(e){if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();send()}};
   sd.disabled=!d.running;
   load();
@@ -747,7 +755,7 @@ function workPanel(box){
   }
   function load(){
     clearTimeout(workTimer);
-    return api('/api/work').then(function(w){if(p.isConnected)draw(w)}).catch(function(e){if(p.isConnected){out.textContent='';out.appendChild(h('p','msg err',emsg(e)))}})
+    return swrGet('/api/work',function(w){if(p.isConnected)draw(w)}).catch(function(e){if(p.isConnected){out.textContent='';out.appendChild(h('p','msg err',emsg(e)))}})
       .then(function(){if(p.isConnected&&!$('vRem').hidden)workTimer=setTimeout(load,20000)});
   }
   load();
@@ -984,9 +992,9 @@ function sesiView(){
       return [ag,x.kind,ti,x.updated?dateStr(x.updated):'—',x.count!=null?ftok(x.count)+' '+x.count_label:'—',act];
     })));
   }
-  function load(){out.textContent='';out.appendChild(h('p','note','Memuat sesi…'));
-    api('/api/sessions').then(function(d){data=d;if(out.isConnected)draw()}).catch(function(e){loadErr(out,e)})}
-  sys.onchange=ca[1].onchange=function(){if(data)draw()};qs_.oninput=function(){if(data)draw()};rl.onclick=load;
+  function load(force){out.textContent='';out.appendChild(h('p','note','Memuat sesi…'));
+    swrGet('/api/sessions',function(d){data=d;if(out.isConnected)draw()},force===true).catch(function(e){loadErr(out,e)})}
+  sys.onchange=ca[1].onchange=function(){if(data)draw()};qs_.oninput=function(){if(data)draw()};rl.onclick=function(){load(true)};
   load();
 }
 
@@ -1065,9 +1073,9 @@ function cronView(){
     bar.appendChild(m);p.appendChild(bar);
     return p;
   }
-  function load(okMsg){
+  function load(okMsg,force){
     out.textContent='';out.appendChild(h('p','note','Memuat tugas terjadwal…'));
-    api('/api/cron').then(function(d){
+    swrGet('/api/cron',function(d){
       data=d;if(!out.isConnected)return;out.textContent='';
       if(okMsg)out.appendChild(h('p','msg ok',okMsg));
       errs(out,d.errors);
@@ -1077,9 +1085,9 @@ function cronView(){
         if(!js.length)out.appendChild(h('p','note','Belum ada tugas terjadwal.'));
         js.forEach(function(j){out.appendChild(card(j))});
       });
-    }).catch(function(e){loadErr(out,e)});
+    },force===true).catch(function(e){loadErr(out,e)});
   }
-  nb.onclick=function(){if(data)editor(null)};rl.onclick=function(){load()};
+  nb.onclick=function(){if(data)editor(null)};rl.onclick=function(){load(null,true)};
   load();
 }
 
@@ -1108,11 +1116,13 @@ function logView(){
       x.appendChild(h('span','lv-'+r.level,r.level));x.appendChild(h('span','p',r.part));x.appendChild(h('span','m',r.msg));lb.appendChild(x);
     });
   }
-  function load(){
+  function load(ev,auto){
     clearTimeout(logTimer);
-    api('/api/logs?src='+encodeURIComponent(src.value)+'&n='+n.value).then(function(d){data=d;if(lb.isConnected)draw()})
+    var u='/api/logs?src='+encodeURIComponent(src.value)+'&n='+n.value;
+    (auto?api(addq(u,'fresh=1')).then(function(d){data=d;if(lb.isConnected)draw()})
+     :swrGet(u,function(d){data=d;if(lb.isConnected)draw()},ev===true||(ev&&ev.target===rl)))
     .catch(function(e){info.textContent='';lb.textContent='';lb.appendChild(h('p','msg err',emsg(e)))})
-    .then(function(){if(au[1].checked&&lb.isConnected&&!$('vLog').hidden)logTimer=setTimeout(load,10000)});
+    .then(function(){if(au[1].checked&&lb.isConnected&&!$('vLog').hidden)logTimer=setTimeout(function(){load(null,true)},10000)});
   }
   src.onchange=function(){try{localStorage.setItem('sd_log_src',src.value)}catch(e){}info.textContent='Memuat…';load()};
   n.onchange=rl.onclick=load;lv.onchange=function(){if(data)draw()};qs_.oninput=function(){if(data)draw()};
@@ -1123,7 +1133,7 @@ function logView(){
 function skillView(){
   var box=$('vSkill');box.textContent='';
   var out=h('div');box.appendChild(out);out.appendChild(h('p','note','Memuat skills dan kanal…'));
-  api('/api/skills').then(function(d){
+  swrGet('/api/skills',function(d){
     if(!out.isConnected)return;out.textContent='';errs(out,d.errors);
     out.appendChild(h('h2',null,'Kanal'));
     if(d.channels.length)out.appendChild(table([['Sistem'],['Kanal'],['Status'],['Keterangan']],d.channels.map(function(c){
@@ -1170,7 +1180,7 @@ var pasangTimer=null;
 var SKILL_IDEAS=['pdf','browser','github','web search','excel','image','youtube','notion'];
 function pasangView(){
   var box=$('vPasang');box.textContent='';
-  box.appendChild(h('p','note','Pasang alat yang dibutuhkan server dan agent, serta skill tambahan untuk agent. Dari sini hanya resep tetap yang bisa dijalankan, satu pemasangan dalam satu waktu, dan alat yang sudah terpasang tidak diperbarui.'));
+  box.appendChild(h('p','note','Pasang alat yang dibutuhkan server dan agent, serta skill tambahan untuk agent. Dari sini hanya resep tetap yang bisa dijalankan, satu pemasangan dalam satu waktu.'));
   var jobBox=h('div'),toolsOut=h('div'),skBox=h('div');
   box.appendChild(h('h2',null,'Pemasangan terakhir'));box.appendChild(jobBox);
   box.appendChild(h('h2',null,'Alat server'));box.appendChild(toolsOut);
@@ -1230,12 +1240,21 @@ function pasangView(){
         addBtn(b,!!why);bar.appendChild(b);bar.appendChild(m);if(why)bar.appendChild(h('span','note',why));
         confirm2(b,lbl,'Memasang '+t.name+' sebagai root di server. Bisa makan waktu beberapa menit.',m,function(){start({kind:'tool',tool:t.id},b,m)});
         li.appendChild(bar);
-      }else if(t.next.length){
-        var d=h('details'),sm=h('summary',null,'Penyiapan awal di terminal');d.appendChild(sm);d.appendChild(h('pre','cmd',t.next.join('\n')));li.appendChild(d);
+      }else{
+        if(t.can_update){
+          var ub=h('div','bar'),u=h('button',t.outdated?'btn':'btn sec','Perbarui'),um=h('span','msg');
+          addBtn(u,false);ub.appendChild(u);ub.appendChild(um);
+          ub.appendChild(h('span','note',t.outdated?'Versi baru tersedia: '+t.latest+'.':t.latest?'Sudah versi terbaru ('+t.latest+').':'Memeriksa versi terbaru…'));
+          confirm2(u,'Perbarui','Memperbarui '+t.name+' ke versi terbaru. Gateway dinyalakan ulang, jadi agent berhenti menjawab beberapa menit.',um,function(){start({kind:'update',tool:t.id},u,um)});
+          li.appendChild(ub);
+        }
+        if(t.next.length){
+          var d=h('details'),sm=h('summary',null,'Penyiapan awal di terminal');d.appendChild(sm);d.appendChild(h('pre','cmd',t.next.join('\n')));li.appendChild(d);
+        }
       }
       ul.appendChild(li);
     });
-    toolsOut.appendChild(h('p','note','Memperbarui alat yang sudah terpasang dilakukan di terminal (misalnya apt upgrade, npm install -g openclaw@latest, hermes update), supaya agent yang sedang berjalan tidak terganggu.'));
+    toolsOut.appendChild(h('p','note','OpenClaw bisa diperbarui dari sini (tombol Perbarui di OpenClaw Control gagal karena paketnya milik root). Alat lain diperbarui di terminal, misalnya sudo apt upgrade atau sudo -iu hermes hermes update.'));
   }
   function drawSkills(){
     skDrawn=true;skBox.textContent='';

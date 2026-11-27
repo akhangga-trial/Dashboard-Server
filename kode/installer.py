@@ -36,6 +36,14 @@ APT = ("export DEBIAN_FRONTEND=noninteractive; "
 RESTART_AGENTD = "systemctl --no-block try-restart server-dash-agentd.service"
 
 
+# npm 11 tidak menjalankan skrip pasang paket tanpa izin; OpenClaw butuh skrip pasangnya
+# (plugin bawaan) dan beberapa dependensinya.
+OC_NPM = ("npm install -g --allow-scripts=@google/genai,esbuild,protobufjs,openclaw "
+          "openclaw@latest")
+# systemctl --user dan perintah gateway OpenClaw butuh bus sesi user.
+USER_BUS = "export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+
+
 def ensure_user(name):
     return ("id %s >/dev/null 2>&1 || useradd --create-home --shell /bin/bash %s; "
             "loginctl enable-linger %s" % (name, name, name))
@@ -79,7 +87,18 @@ TOOLS = [
     {"id": "openclaw", "name": "OpenClaw",
      "desc": "Gateway agent OpenClaw, dipasang lewat npm untuk user openclaw. Setelah terpasang, jalankan penyiapan awal di terminal.",
      "cmds": ["openclaw"], "ver": "openclaw --version", "requires": ["node"],
-     "steps": [(None, ensure_user("openclaw")), (None, "npm install -g openclaw@latest"), (None, RESTART_AGENTD)],
+     "steps": [(None, ensure_user("openclaw")), (None, OC_NPM), (None, RESTART_AGENTD)],
+     "latest": "npm view openclaw version",
+     # Tombol Perbarui di OpenClaw Control gagal karena berjalan sebagai user openclaw,
+     # padahal paketnya milik root. Di sini paket diperbarui sebagai root, lalu langkah
+     # lanjutan resmi (sinkron plugin, migrasi config, restart gateway) dijalankan
+     # sebagai user openclaw.
+     "update": [(None, OC_NPM),
+                ("openclaw", USER_BUS + "openclaw update repair --yes"),
+                ("openclaw", USER_BUS + "openclaw doctor --fix --non-interactive"),
+                ("openclaw", USER_BUS + "systemctl --user start openclaw-gateway.service && "
+                             "systemctl --user is-active openclaw-gateway.service"),
+                (None, RESTART_AGENTD)],
      "next": ["sudo -iu openclaw openclaw onboard --install-daemon"]},
     {"id": "hermes", "name": "Hermes Agent",
      "desc": "Agent Hermes dari Nous Research, dipasang dengan pemasang resminya untuk user hermes. Setelah terpasang, jalankan penyiapan awal di terminal.",
@@ -116,6 +135,8 @@ def plan(req):
     """Langkah untuk satu permintaan, atau None bila tidak sah. Dipakai juga oleh agentd."""
     if req.get("kind") == "tool" and req.get("tool") in TOOL:
         return TOOL[req["tool"]]["steps"]
+    if req.get("kind") == "update" and req.get("tool") in TOOL:
+        return TOOL[req["tool"]].get("update")
     if req.get("kind") == "skill":
         c = skill_cmd(req)
         return [c] if c else None

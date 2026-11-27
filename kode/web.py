@@ -147,6 +147,11 @@ def ctl(req):
         s.close()
 
 
+def swr_flags(q):
+    """refresh=1: buat data baru; fresh=1: tunggu data yang tidak basi (lihat cached() di agentd)."""
+    return {"refresh": q.get("refresh") == "1", "fresh": q.get("fresh") == "1"}
+
+
 def proxy_prefix(path):
     for p in PROXIES:
         if path == p or path.startswith(p + "/") or path.startswith(p + "?"):
@@ -414,7 +419,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/api/agent/chat":
             if self.need_ctl():
-                self.ctl_reply({"op": "chat", "system": q.get("s"), "id": q.get("id")})
+                self.ctl_reply(dict({"op": "chat", "system": q.get("s"), "id": q.get("id")}, **swr_flags(q)))
             return
         if path == "/api/usage":
             if self.need_ctl():
@@ -426,11 +431,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if path in ("/api/archives", "/api/work", "/api/sessions", "/api/cron", "/api/skills"):
             if self.need_ctl():
-                self.ctl_reply({"op": path[5:]})
+                self.ctl_reply(dict({"op": path[5:]}, **swr_flags(q)))
             return
         if path == "/api/logs":
             if self.need_ctl():
-                self.ctl_reply({"op": "logs", "source": q.get("src"), "lines": q.get("n")})
+                self.ctl_reply(dict({"op": "logs", "source": q.get("src"), "lines": q.get("n")}, **swr_flags(q)))
             return
         if path == "/api/install":
             if self.need_ctl():
