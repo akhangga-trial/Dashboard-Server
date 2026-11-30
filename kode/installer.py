@@ -223,6 +223,20 @@ for _t in TOOLS:
 TOOL = {t["id"]: t for t in TOOLS}
 
 
+# Plugin Hermes yang dipasang dari menu Koneksi. Nama katalog Hermes = versi tersemat
+# (commit di plugin-catalog/<nama>.yaml), jadi tidak mengambil kode terbaru begitu saja.
+# antigravity-oauth TIDAK RESMI: login akun Google lewat CLI Antigravity (agy) untuk
+# model Gemini. Pemakaian seperti ini melanggar ketentuan Google; dashboard meminta
+# pemilik menyetujui peringatannya sebelum memasang.
+HM_PLUGINS = {
+    "antigravity-oauth": {
+        "name": "plugin OAuth Gemini (antigravity-oauth, tidak resmi)",
+        "install": [("hermes", "hermes plugins install antigravity-oauth --enable --yes-deps")],
+        "remove": [("hermes", "hermes plugins remove antigravity-oauth")],
+    },
+}
+
+
 def skill_cmd(req):
     """Perintah pasang skill resmi; None bila permintaan tidak sah."""
     system, ref, target = req.get("system"), req.get("ref"), req.get("target")
@@ -250,6 +264,8 @@ def plan(req):
     if req.get("kind") == "skill":
         c = skill_cmd(req)
         return [c] if c else None
+    if req.get("kind") == "plugin" and req.get("plugin") in HM_PLUGINS and req.get("action") in ("install", "remove"):
+        return HM_PLUGINS[req["plugin"]][req["action"]]
     return None
 
 

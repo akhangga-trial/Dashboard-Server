@@ -239,6 +239,9 @@ details summary{cursor:pointer;font-size:13px;color:var(--ink2);margin-top:8px}
 .steps li{margin:4px 0}
 pre.term{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;min-height:80px;margin-top:12px}
 .callout{border-left:3px solid var(--warn);padding:8px 12px;background:rgba(255,189,56,.06);border-radius:0 var(--r-sm) var(--r-sm) 0;font-size:13px;color:var(--ink2)}
+.callout.crit{border-left-color:var(--crit);background:rgba(255,90,90,.07)}
+.callout.crit strong{color:var(--crit)}
+.callout ul{margin:6px 0 0 18px;padding:0}.callout li{margin:3px 0}
 input[type=password],input[type=url]{font:inherit;color:inherit;background:var(--page);border:1px solid var(--border);padding:7px 10px;width:100%;max-width:360px}
 .act .bar strong{min-width:80px}
 </style>
@@ -1600,7 +1603,7 @@ function pasangView(){
 }
 
 /* ---------- Koneksi: penyedia model dan MCP ---------- */
-Object.assign(MONO,{openai:['AI','#10a37f'],nous:['N','#7c3aed'],custom:['{ }','#334155'],canva:['C','#7d2ae8'],capcut:['CC','#111111'],
+Object.assign(MONO,{longcat:['LC','#f5b800'],opencode:['OC','#211e1e'],openai:['AI','#10a37f'],nous:['N','#7c3aed'],custom:['{ }','#334155'],canva:['C','#7d2ae8'],capcut:['CC','#111111'],
   higgsfield:['Hf','#c6ff3d'],playwright:['Pw','#2ead33'],fetch:['↓','#475569'],firecrawl:['Fc','#ff5f00'],context7:['C7','#0ea5e9'],
   deepwiki:['DW','#0e7490'],gamma:['G','#6d28d9'],linear:['L','#5e6ad2'],sentry:['S','#362d59'],cloudflare:['CF','#f38020']});
 ICONS['brave-search']=ICONS.brave;
@@ -1751,6 +1754,11 @@ function konView(){
     var ul=h('ul','hist');
     p.accounts.hermes.forEach(function(x){
       var li=h('li');li.appendChild(h('strong',null,'Hermes'));li.appendChild(h('span',null,x.label));li.appendChild(h('span','pill on',x.type));
+      if(x.custom){var cr=h('button','btn warn','Putuskan'),cm=h('span','msg');li.appendChild(cr);li.appendChild(cm);
+        confirm2(cr,'Putuskan','Endpoint '+x.custom+' dan key-nya dihapus dari Hermes. Model yang memakainya berhenti bekerja.',cm,function(){
+          cr.disabled=true;api('/api/conn/custom/remove',{name:x.custom}).then(function(){reload(true)}).catch(function(e){cm.className='msg err';cm.textContent=emsg(e);cr.disabled=false})});
+        ul.appendChild(li);return}
+      if(!x.id){li.appendChild(h('span','s','Hermes tidak menyimpan token ini; login dipegang CLI agy. Untuk memutus, copot plugin di bawah.'));ul.appendChild(li);return}
       var rb=h('button','btn warn','Putuskan'),m=h('span','msg');li.appendChild(rb);li.appendChild(m);
       confirm2(rb,'Putuskan','Login ini dihapus dari Hermes. Kalau ini satu-satunya login penyedia ini, model yang memakainya berhenti bekerja.',m,function(){
         rb.disabled=true;api('/api/conn/remove',{provider:x.provider,id:x.id}).then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);rb.disabled=false})});
@@ -1772,6 +1780,8 @@ function konView(){
     a.appendChild(fieldBox('Untuk',null,sysSeg));a.appendChild(body);
     function drawBody(){
       body.textContent='';var ms=p.methods[sys];method=ms.indexOf(method)>=0?method:ms[0];
+      if(p.plugin&&sys==='hermes')pluginBox(body,p,act);
+      if(p.hm_custom&&sys==='hermes'){presetKey(body,p);return}
       var why=sys==='openclaw'&&p.oc_oauth_note?p.oc_oauth_note:p.no_oauth||'Penyedia ini tidak punya login OAuth di sini.';
       body.appendChild(fieldBox('Cara login',null,segBox([['oauth','OAuth'+(p.oauth_label?' · '+p.oauth_label:''),ms.indexOf('oauth')<0?why:null],['api','API key',ms.indexOf('api')<0?'Tidak tersedia':null]],method,function(v){method=v;hint()})));
       var hn=h('p','note');body.appendChild(hn);
@@ -1781,12 +1791,63 @@ function konView(){
         body.appendChild(fieldBox('Agent OpenClaw','Login OpenClaw disimpan per agent.',ag))}
       if(ms.indexOf('oauth')<0&&(p.no_oauth||(sys==='openclaw'&&p.oc_oauth_note)))body.appendChild(h('p','note',why));
       var bar=h('div','bar'),go=h('button','btn','Mulai'),m=h('span','msg start');bar.appendChild(go);bar.appendChild(m);body.appendChild(bar);
-      function hint(){hn.textContent=method==='oauth'?'Dashboard menjalankan login resmi di server lalu menampilkan tautan dan kode. Token disimpan langsung oleh '+(sys==='hermes'?'Hermes':'OpenClaw')+'.':
+      function hint(){hn.textContent=method==='oauth'&&p.plugin&&sys==='hermes'?'TIDAK RESMI, melanggar ToS Google (lihat peringatan di atas). Dashboard menjalankan login Google milik CLI agy di server lalu menampilkan tautan; tempel kode dari Google di kolom Jawaban. Setelah berhasil, model Gemini muncul di pilihan model Flash (tab Agent).':
+        method==='oauth'?'Dashboard menjalankan login resmi di server lalu menampilkan tautan dan kode. Token disimpan langsung oleh '+(sys==='hermes'?'Hermes':'OpenClaw')+'.':
         'Setelah menekan Mulai, perintah resmi meminta key. Tempel key di kolom Jawaban. Key langsung disimpan oleh '+(sys==='hermes'?'Hermes':'OpenClaw')+', tidak ditampilkan, dan tidak dicatat dashboard. '+(p.api_label||'')}
       hint();
       go.onclick=function(){go.disabled=true;startLogin(act,'/api/conn/login',{provider:p.id,system:sys,method:method,agent:ag?ag.value:null}).then(function(){go.disabled=false})};
     }
     drawBody();act.appendChild(a);
+  }
+  /* Penyedia yang di Hermes dipasang sebagai endpoint kompatibel OpenAI dengan alamat tetap (LongCat). */
+  function presetKey(body,p){
+    var c=p.hm_custom,k=h('input');k.type='password';k.id=kid();k.autocomplete='off';k.placeholder='tempel API key';k.style.maxWidth='420px';
+    body.appendChild(fieldBox('API key',(p.api_label||'')+'. Disimpan di ~/.hermes/.env (hanya bisa dibaca user hermes), tidak ditampilkan lagi.',k));
+    body.appendChild(h('p','note','Alamat: '+c.url+'. Setelah disimpan, model '+p.name+' muncul di pilihan model Flash (tab Agent).'));
+    var bar=h('div','bar'),go=h('button','btn',p.accounts.hermes.length?'Ganti key':'Simpan'),m=h('span','msg');bar.appendChild(go);bar.appendChild(m);body.appendChild(bar);
+    go.onclick=function(){if(!k.value.trim()){m.className='msg err';m.textContent='Key masih kosong.';return}
+      go.disabled=true;m.className='msg';m.textContent='Menyimpan…';
+      api('/api/conn/custom',{name:c.name,url:c.url,key:k.value}).then(function(){k.value='';m.className='msg ok';m.textContent='Tersimpan.';reload(true)})
+      .catch(function(e){m.className='msg err';m.textContent=emsg(e);go.disabled=false})};
+  }
+  /* Plugin OAuth Gemini (tidak resmi): peringatan ToS wajib disetujui sebelum memasang. */
+  function pluginBox(body,p,act){
+    var g=p.plugin,box=h('div');body.appendChild(fieldBox('Plugin OAuth (tidak resmi)',null,box));
+    var c=h('div','callout crit');c.appendChild(h('strong',null,'Peringatan: tidak resmi dan melanggar ToS Google'));
+    var ul=h('ul');g.warn.forEach(function(t){ul.appendChild(h('li',null,t))});c.appendChild(ul);
+    var rp=h('p','note');rp.style.marginTop='6px';rp.appendChild(document.createTextNode('Kode plugin: '));rp.appendChild(linkify(g.repo));c.appendChild(rp);
+    var row=h('div','bar'),st=h('span','pill '+(g.enabled?'on':g.installed?'lock':'off'),g.enabled?'Terpasang, nyala':g.installed?'Terpasang, mati':'Belum terpasang');
+    row.appendChild(h('strong',null,g.id));row.appendChild(st);
+    var out=h('pre','cmd');out.hidden=true;out.style.maxHeight='260px';
+    if(!g.installed){
+      box.appendChild(c);
+      var ck=chkBox('Saya sudah membaca peringatan di atas, paham bahwa ini melanggar ToS Google dan akun bisa diblokir, dan tetap ingin memasang plugin ini.');
+      box.appendChild(ck[0]);
+      var go=h('button','btn warn','Pasang plugin'),m=h('span','msg');go.disabled=true;row.appendChild(go);row.appendChild(m);
+      if(!g.agy){m.className='msg err';m.textContent='CLI Antigravity (agy) belum ada di akun hermes; pasang dulu dari antigravity.google/cli.';ck[1].disabled=true}
+      ck[1].onchange=function(){go.disabled=!ck[1].checked||!g.agy};
+      go.onclick=function(){if(!ck[1].checked)return;go.disabled=true;ck[1].disabled=true;runPlugin({kind:'plugin',plugin:g.id,action:'install',ack:true},m,out,function(){go.disabled=false;ck[1].disabled=false})};
+    }else{
+      var dt=h('details'),sm=h('summary',null,'Peringatan: tidak resmi dan melanggar ToS Google');sm.style.color='var(--crit)';dt.appendChild(sm);dt.appendChild(c);box.appendChild(dt);
+      var rm=h('button','btn warn','Copot plugin'),m2=h('span','msg');row.appendChild(rm);row.appendChild(m2);
+      confirm2(rm,'Copot plugin','Plugin dicopot dari Hermes dan model Gemini hilang dari pilihan Flash. Login Google di CLI agy tidak ikut dihapus.',m2,function(){
+        rm.disabled=true;runPlugin({kind:'plugin',plugin:g.id,action:'remove'},m2,out,function(){rm.disabled=false})});
+      if(g.enabled)box.appendChild(h('p','note','Login akun Google: pilih cara login OAuth di bawah lalu Mulai. Flash di Telegram baru bisa memakai model dari plugin ini setelah gateway Hermes dinyalakan ulang (sudo -iu hermes systemctl --user restart hermes-gateway).'));
+      else box.appendChild(h('p','note','Plugin terpasang tapi mati. Nyalakan dengan: sudo -iu hermes hermes plugins enable '+g.id));
+    }
+    box.appendChild(row);box.appendChild(out);
+  }
+  function runPlugin(body,m,out,fail){
+    m.className='msg';m.textContent='Memulai…';
+    api('/api/install',body).then(function(r){
+      var id=r.job.id;out.hidden=false;m.textContent='Berjalan…';
+      (function tick(){api('/api/install/job?id='+encodeURIComponent(id)).then(function(x){
+        if(!out.isConnected)return;var j=x.job;out.textContent=j.log.length?j.log.join('\n'):'Menunggu keluaran…';out.scrollTop=out.scrollHeight;
+        if(j.state==='running'){setTimeout(tick,2000);return}
+        if(j.state==='ok'){m.className='msg ok';m.textContent='Selesai. Memperbarui status…';setTimeout(function(){reload(true)},800)}
+        else{m.className='msg err';m.textContent='Gagal. Lihat log di bawah.';fail()}
+      }).catch(function(){setTimeout(tick,4000)})})();
+    }).catch(function(e){m.className='msg err';m.textContent=emsg(e);fail()});
   }
   function customAct(act){
     var a=h('div','act');a.appendChild(h('div','hd')).appendChild(h('strong',null,'Endpoint kompatibel OpenAI (Hermes)'));

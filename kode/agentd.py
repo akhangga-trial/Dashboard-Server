@@ -625,7 +625,7 @@ def op_version_get(req):
 USAGE_DAYS = 30
 USAGE_TTL = 600
 ustate = new_state()
-MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,80}$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,80}$")
 # Hermes memakai id model tanpa awalan penyedia.
 HERMES_MODELS = [("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"),
                  ("claude-haiku-5-5", "Haiku 5.5"), ("claude-fable-5-2", "Fable 5.2"),
@@ -633,8 +633,141 @@ HERMES_MODELS = [("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 
                  ("gpt-6-sol", "ChatGPT 6 Sol"), ("gpt-6-luna", "ChatGPT 6 Luna"),
                  ("gpt-6-astra", "ChatGPT 6 Astra"), ("gpt-5.6-sol", "ChatGPT 5.6 Sol"),
                  ("gpt-5.6-terra", "ChatGPT 5.6 Terra"), ("gpt-5.6-luna", "ChatGPT 5.6 Luna")]
-# Penyedia ikut diganti bersama model: gpt-* lewat langganan ChatGPT, sisanya Claude.
+# Model Gemini lewat plugin tidak resmi antigravity-oauth (menu Koneksi). Daftarnya dibaca
+# dari `agy models` milik user hermes, dan hanya muncul selama plugin itu terpasang dan nyala.
+GEMINI_PLUGIN = "antigravity-oauth"
+AGY_BIN = "/home/hermes/.local/bin/agy"
+AGY_TTL = 3600
+gstate = new_state()
+# Cadangan bila `agy models` belum terbaca: id yang pernah terbaca di server (30 Nov 2026).
+AGY_KNOWN = {"gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium",
+             "gemini-4-hydrogen-low", "gemini-3.8-flash-high", "gemini-3.8-flash-medium",
+             "gemini-3.8-flash-low", "claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium"}
+
+
+def gemini_plugin_state():
+    """(terpasang, nyala) untuk plugin antigravity-oauth di Hermes."""
+    inst = os.path.isfile(os.path.join(HM_HOME, "plugins", GEMINI_PLUGIN, "plugin.yaml"))
+    try:
+        en = (hm_conf_full().get("plugins") or {}).get("enabled") or []
+    except Err:
+        en = []
+    return inst, inst and GEMINI_PLUGIN in en
+
+
+def build_agy_models():
+    r = hm_cli("timeout 60 agy models", timeout=80)
+    out = []
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        parts = [x.strip() for x in line.split("\t")]
+        if len(parts) == 2 and MODEL_RE.match(parts[0]):
+            out.append((parts[0], "Google OAuth · " + parts[1][:60]))
+    if not out:
+        raise Err("daftar model agy tidak terbaca")
+    return out
+
+
+def agy_models():
+    try:
+        return list(swr(gstate, build_agy_models, AGY_TTL))
+    except Exception:
+        return []
+
+
+def agy_ids():
+    return {i for i, _ in (gstate["data"] or [])} | AGY_KNOWN
+
+
+# Model gratis Nous Portal ($0 untuk akun ini), dibaca dari pemilih model dashboard Hermes
+# (/api/model/options, tanda pricing.free). Kosong bila Hermes belum login ke Nous.
+NOUS_TTL = 3600
+nstate = new_state()
+
+
+def build_nous_free():
+    d = hm_api("GET", "/api/model/options", timeout=120)
+    row = next((x for x in (d or {}).get("providers") or [] if str(x.get("slug")).lower() == "nous"), None)
+    if not row or not row.get("authenticated"):
+        return []
+    if row.get("pricing_pending"):
+        raise Err("harga model Nous belum terbaca")   # jangan simpan daftar kosong; dicoba lagi
+    pr = row.get("pricing") or {}
+    return [(m, "Nous gratis · " + m.replace(":free", "")) for m in row.get("models") or []
+            if isinstance(m, str) and MODEL_RE.match(m) and (pr.get(m) or {}).get("free") is True]
+
+
+def nous_free():
+    try:
+        return list(swr(nstate, build_nous_free, NOUS_TTL))
+    except Exception:
+        return []
+
+
+# Model dari endpoint preset di menu Koneksi (providers.<nama> di config Hermes).
+HM_PRESET_MODELS = {"longcat": [("LongCat-2.0", "LongCat 2.0 (konteks 1 juta)")]}
+
+
+def preset_models():
+    try:
+        provs = hm_conf_full().get("providers") or {}
+    except Err:
+        return []
+    return [m for n, ms in HM_PRESET_MODELS.items() if isinstance(provs.get(n), dict) for m in ms]
+
+
+# Model gratis OpenCode Zen ($0 masuk dan keluar), dibaca dari katalog publik Zen. Hanya model
+# chat-completions (yang lain memakai API khusus). Kosong bila Hermes belum punya key opencode-zen.
+OPENCODE_HM = "opencode-zen"
+OPENCODE_TTL = 3600
+ozstate = new_state()
+
+
+def build_opencode_free():
+    if not any(r["provider"] == OPENCODE_HM for r in hm_auth_list()):
+        return []
+    r = hm_cli("curl -sS -m 30 https://opencode.ai/zen/v1/models", timeout=45)
+    try:
+        lst = json.loads(r.stdout.decode("utf-8", "replace")).get("data") or []
+    except (ValueError, AttributeError):
+        raise Err("katalog OpenCode Zen tidak terbaca")
+    out = []
+    for m in lst:
+        t = (m.get("cost") or {}).get("text") or {}
+        free = (t.get("input") or {}).get("price") == 0 and (t.get("output") or {}).get("price") == 0
+        mid = m.get("id")
+        if free and m.get("recommended_api") == "chat-completions" and isinstance(mid, str) and MODEL_RE.match(mid):
+            out.append((mid, "OpenCode gratis · " + str(m.get("name") or mid)[:60]))
+    return out
+
+
+def opencode_free():
+    try:
+        return list(swr(ozstate, build_opencode_free, OPENCODE_TTL))
+    except Exception:
+        return []
+
+
+def hermes_models():
+    """Pilihan model Flash: daftar tetap, model gratis Nous dan OpenCode Zen, endpoint preset
+    (LongCat), dan model Gemini bila plugin OAuth Gemini nyala."""
+    base = list(HERMES_MODELS) + nous_free() + opencode_free() + preset_models()
+    if gemini_plugin_state()[1]:
+        base += agy_models()
+    return base
+
+
+# Penyedia ikut diganti bersama model: model agy lewat plugin OAuth Gemini, model gratis Nous
+# lewat Nous Portal, gpt-* lewat langganan ChatGPT, sisanya Claude.
 def hermes_provider(model):
+    if model in agy_ids():
+        return GEMINI_PLUGIN
+    for n, ms in HM_PRESET_MODELS.items():
+        if model in [i for i, _ in ms]:
+            return n
+    if model in {i for i, _ in (ozstate["data"] or [])}:
+        return OPENCODE_HM
+    if model in {i for i, _ in (nstate["data"] or [])} or ("/" in model and model.endswith(":free")):
+        return "nous"
     return "openai-codex" if model.startswith("gpt-") else "anthropic"
 HERMES_KEYS = {"agent": ("model.default", "Model agent ini", "model.provider"),
                "sub": ("delegation.model", "Model sub-agent yang dibuat agent ini", "delegation.provider")}
@@ -819,7 +952,7 @@ def model_targets(a):
     else:
         if a["id"] != "default":
             raise Err("model profil ini belum bisa diatur dari dashboard")
-        opts = [{"id": i, "name": n} for i, n in HERMES_MODELS]
+        opts = [{"id": i, "name": n} for i, n in hermes_models()]
         ts = [{"target": t, "label": HERMES_KEYS[t][1], "current": hermes_get(HERMES_KEYS[t][0]),
                "options": list(opts)} for t in ("agent", "sub")]
     for t in ts:
@@ -1187,8 +1320,9 @@ def hm_set_member(mid, spec):
 
 
 def team_models(members):
-    ids = [i for i, _ in HERMES_MODELS]
-    opts = [{"id": i, "name": n} for i, n in HERMES_MODELS]
+    hm = hermes_models()
+    ids = [i for i, _ in hm]
+    opts = [{"id": i, "name": n} for i, n in hm]
     for s in members.values():
         for m in [s.get("model")] + [f.get("model") for f in s.get("fallback_providers") or [] if isinstance(f, dict)]:
             if isinstance(m, str) and MODEL_RE.match(m) and m not in ids:
@@ -2517,6 +2651,31 @@ def op_install_start(req):
             raise Err("sistem tidak dikenal")
         job_req = {"kind": "skill", "system": system, "ref": ref, "target": target,
                    "label": "Pasang skill %s untuk %s" % (ref, where)}
+    elif kind == "plugin":
+        pid, action = req.get("plugin"), req.get("action")
+        pl = installer.HM_PLUGINS.get(pid)
+        if not pl or action not in ("install", "remove"):
+            raise Err("plugin tidak dikenal")
+        if not tool_installed(installer.TOOL["hermes"]):
+            raise Err("Hermes belum terpasang")
+        inst, _ = gemini_plugin_state()
+        if action == "install":
+            if inst:
+                raise Err("plugin ini sudah terpasang")
+            if req.get("ack") is not True:
+                raise Err("setujui dulu peringatannya")
+            if not os.path.exists(AGY_BIN):
+                raise Err("CLI Antigravity (agy) belum ada di akun hermes")
+            print("pemilik menyetujui peringatan ToS untuk plugin %s" % pid, flush=True)
+        else:
+            if not inst:
+                raise Err("plugin ini belum terpasang")
+            used = [k for k in ("model.provider", "delegation.provider") if hermes_get(k) == pid]
+            if used:
+                raise Err("Flash masih memakai model dari plugin ini; ganti dulu model Flash (dan sub-agentnya) di tab Agent")
+        job_req = {"kind": "plugin", "plugin": pid, "action": action,
+                   "label": ("Pasang " if action == "install" else "Copot ") + pl["name"]}
+        gstate["dirty"] = True
     else:
         raise Err("permintaan tidak sah")
     if not installer.plan(job_req):
@@ -2632,24 +2791,54 @@ PROVIDERS = [
      "hm": {"oauth": "openai-codex", "api": "openai-api"}, "oc": {"oauth": ("openai", "device-code"), "api": "openai"},
      "oauth_label": "Langganan ChatGPT (Plus/Pro)", "api_label": "API key OpenAI (platform.openai.com)"},
     {"id": "nous", "name": "Nous Portal", "icon": "nous",
-     "desc": "Portal bawaan Hermes: model Nous dan Tool Gateway.",
+     "desc": "Portal bawaan Hermes: model Nous dan Tool Gateway. Model yang gratis ($0) untuk akun ini otomatis muncul di pilihan model Flash.",
      "hm": {"oauth": "nous"}, "oc": {}, "oauth_label": "Akun Nous"},
     {"id": "gemini", "name": "Google Gemini", "icon": "gemini",
      "desc": "Model Gemini lewat API key Google AI Studio.",
      "hm": {"api": "gemini"}, "oc": {"api": "google"}, "api_label": "API key Google AI Studio (aistudio.google.com/apikey)",
-     "no_oauth": "Login akun Google untuk Gemini tidak disediakan: jalur seperti Antigravity sudah dicabut dan dilarang aturan OpenClaw."},
+     "oauth_label": "Akun Google (plugin tidak resmi)",
+     "no_oauth": "Login akun Google untuk Gemini butuh plugin tidak resmi. Pasang dulu lewat bagian Plugin OAuth di atas.",
+     "oc_oauth_note": "OpenClaw sudah mencabut login akun Google untuk Gemini; di OpenClaw hanya API key.",
+     "plugin": GEMINI_PLUGIN},
     {"id": "openrouter", "name": "OpenRouter", "icon": "openrouter",
      "desc": "Satu key untuk ratusan model dari banyak penyedia; bayar per pemakaian.",
      "hm": {"api": "openrouter"}, "oc": {"oauth": ("openrouter", "oauth"), "api": "openrouter"},
      "oauth_label": "Akun OpenRouter (hanya OpenClaw)", "api_label": "API key OpenRouter (openrouter.ai/keys)"},
+    {"id": "longcat", "name": "LongCat", "icon": "longcat",
+     "desc": "Model LongCat-2.0 dari Meituan (konteks 1 juta token) lewat LongCat API Platform; bayar per pemakaian.",
+     "hm": {"api": "custom"}, "oc": {"api": "longcat"},
+     "hm_custom": {"name": "longcat", "url": "https://api.longcat.chat/openai/v1"},
+     "api_label": "API key LongCat (longcat.chat/platform/api_keys)",
+     "no_oauth": "LongCat hanya memakai API key.",
+     "oc_oauth_note": "LongCat hanya memakai API key (plugin resmi @openclaw/longcat-provider)."},
+    {"id": "opencode", "name": "OpenCode Zen", "icon": "opencode",
+     "desc": "Gateway model dari tim OpenCode (opencode.ai/zen): Claude, GPT, Gemini, Kimi, GLM, dll. bayar per pemakaian, "
+             "plus beberapa model gratis. Model gratis Zen otomatis muncul di pilihan model Flash setelah key disimpan. "
+             "Catatan: selama masa gratis, data percakapan model gratis bisa dipakai penyedianya untuk melatih model.",
+     "hm": {"api": OPENCODE_HM}, "oc": {"api": "opencode"},
+     "api_label": "API key OpenCode Zen (opencode.ai/auth)",
+     "no_oauth": "OpenCode Zen hanya memakai API key.",
+     "oc_oauth_note": "OpenCode Zen hanya memakai API key (plugin resmi @openclaw/opencode-provider)."},
     {"id": "deepseek", "name": "DeepSeek", "icon": "deepseek",
      "desc": "Model DeepSeek (chat dan reasoner), murah untuk tugas panjang.",
      "hm": {"api": "deepseek"}, "oc": {"api": "deepseek"}, "api_label": "API key DeepSeek (platform.deepseek.com)"},
 ]
 PROV = {p["id"]: p for p in PROVIDERS}
 HM_PROV_TILE = {"anthropic": "claude", "openai-codex": "openai", "openai-api": "openai", "nous": "nous",
-                "gemini": "gemini", "openrouter": "openrouter", "deepseek": "deepseek"}
-OC_PROV_TILE = {"anthropic": "claude", "claude-cli": "claude", "openai": "openai", "google": "gemini",
+                "gemini": "gemini", "openrouter": "openrouter", "deepseek": "deepseek", GEMINI_PLUGIN: "gemini",
+                OPENCODE_HM: "opencode"}
+# Peringatan yang wajib disetujui pemilik sebelum plugin OAuth Gemini dipasang.
+GEMINI_PLUGIN_WARN = [
+    "Plugin ini TIDAK RESMI. Buatan komunitas (neerazz/hermes-antigravity-oauth), bukan dari Google dan bukan dari Nous.",
+    "Plugin ini memakai login akun Google di CLI Antigravity (agy) supaya Flash bisa memakai model Gemini dari langganan "
+    "akun itu. Ketentuan layanan (ToS) Google untuk Gemini dan Antigravity melarang login akun dipakai aplikasi pihak "
+    "ketiga seperti Hermes. Jadi memakai plugin ini MELANGGAR ToS Google.",
+    "Akibatnya akun Google bisa dibatasi atau diblokir kapan saja tanpa pemberitahuan, termasuk akses Gemini, "
+    "Antigravity, dan langganan berbayarnya. Risikonya ditanggung pemilik akun.",
+    "Plugin bisa berhenti bekerja kapan saja kalau Google mengubah sistemnya. Pemakaian mengurangi kuota langganan akun itu.",
+    "Jalur resmi dan aman: API key Google AI Studio (pilih cara login API key di bawah).",
+]
+OC_PROV_TILE = {"longcat": "longcat", "opencode": "opencode", "anthropic": "claude", "claude-cli": "claude", "openai": "openai", "google": "gemini",
                 "openrouter": "openrouter", "deepseek": "deepseek"}
 
 # MCP tambahan di luar katalog Hermes (dicek dari sumber resmi masing-masing, 28 Nov 2026).
@@ -2870,7 +3059,8 @@ def hm_conf_full():
 
 def build_conn():
     oc_agents = [a for a in get_agents() if a["system"] == "openclaw"]
-    fns = [hm_auth_list, hm_conf_full, oc_conf] + [(lambda aid=a["id"]: oc_status(aid)) for a in oc_agents]
+    fns = ([hm_auth_list, hm_conf_full, oc_conf] + [(lambda aid=a["id"]: oc_status(aid)) for a in oc_agents]
+           + [gemini_plugin_info])
     res = par(*fns)
     errors = []
     hm_rows = res[0][1] if res[0][0] else []
@@ -2884,6 +3074,10 @@ def build_conn():
         t = HM_PROV_TILE.get(r["provider"])
         if t:
             tiles[t]["hermes"].append(dict(r, status="ok"))
+    gp = res[-1][1] if res[-1][0] else {"installed": False, "enabled": False, "login": None}
+    if gp["login"] and not any(r["provider"] == GEMINI_PLUGIN for r in tiles["gemini"]["hermes"]):
+        tiles["gemini"]["hermes"].append({"provider": GEMINI_PLUGIN, "label": "Akun Google lewat agy (tidak resmi)",
+                                          "type": "oauth", "id": None, "status": "ok"})
     for i, a in enumerate(oc_agents):
         ok, rows = res[3 + i]
         if not ok:
@@ -2894,22 +3088,49 @@ def build_conn():
             if t:
                 tiles[t]["openclaw"].append(dict(r, agent=a["name"], agent_id=a["id"]))
     custom = []
+    preset = {p["hm_custom"]["name"]: p["id"] for p in PROVIDERS if p.get("hm_custom")}
     for name, v in (hc.get("providers") or {}).items():
+        if isinstance(v, dict) and name in preset:
+            tiles[preset[name]]["hermes"].append({"provider": name, "label": "API key di " + str(v.get("key_env") or "-"),
+                                                  "type": "api_key", "id": None, "custom": name, "status": "ok"})
+            continue
         if isinstance(v, dict) and isinstance(name, str):
             custom.append({"name": name, "url": str(v.get("api") or v.get("base_url") or "")[:200],
                            "key_env": str(v.get("key_env") or ""), "system": "hermes"})
     provs = []
     for p in PROVIDERS:
-        d = {k: p.get(k) for k in ("id", "name", "icon", "desc", "oauth_label", "api_label", "no_oauth", "oc_oauth_note")}
+        d = {k: p.get(k) for k in ("id", "name", "icon", "desc", "oauth_label", "api_label", "no_oauth", "oc_oauth_note",
+                                   "hm_custom")}
         d["methods"] = {"hermes": sorted(p["hm"]), "openclaw": sorted(p["oc"])}
+        if p.get("plugin"):
+            d["plugin"] = dict(gp, id=p["plugin"], warn=GEMINI_PLUGIN_WARN, agy=os.path.exists(AGY_BIN),
+                               repo="https://github.com/neerazz/hermes-antigravity-oauth")
+            if gp["enabled"]:
+                d["methods"]["hermes"] = sorted(d["methods"]["hermes"] + ["oauth"])
         d["accounts"] = tiles[p["id"]]
         provs.append(d)
+    if bool(tiles["opencode"]["hermes"]) != bool(ozstate["data"]):
+        ozstate["dirty"] = True   # key OpenCode baru disimpan/dihapus: daftar model gratis dibaca ulang
     mcp = build_mcp(hc, oc)
     return {"providers": provs, "custom": custom, "oc_agents": [{"id": a["id"], "name": a["name"], "main": a["main"]} for a in oc_agents],
             "mcp": mcp, "errors": errors}
 
 
+def gemini_plugin_info():
+    inst, en = gemini_plugin_state()
+    login_ok = None
+    if en:
+        # Hermes tidak menyimpan token untuk plugin ini; statusnya dicek langsung lewat agy.
+        r = hm_cli("hermes auth status %s" % GEMINI_PLUGIN, timeout=90)
+        login_ok = ("%s: logged in" % GEMINI_PLUGIN) in r.stdout.decode("utf-8", "replace")
+    return {"installed": inst, "enabled": en, "login": login_ok}
+
+
 def op_conn(req):
+    j = last_job()
+    if j and j.get("kind") == "plugin" and j["state"] != "running" and (j.get("ended") or 0) > cstate["t"]:
+        cstate["dirty"] = True    # plugin baru dipasang/dicopot: status Koneksi dibaca ulang
+        gstate["dirty"] = True
     out = cached(cstate, build_conn, CONN_TTL, req)
     s = login["s"]
     out["login"] = login_public(s) if s and not s["done"] else None
@@ -2931,9 +3152,17 @@ def op_conn_login(req):
         raise Err("permintaan tidak sah")
     if system == "hermes":
         hid = p["hm"].get(method)
+        if p.get("hm_custom"):
+            raise Err("untuk Hermes, key %s diisi di kolom API key lalu Simpan" % p["name"])
+        if p.get("plugin") and method == "oauth":
+            if not gemini_plugin_state()[1]:
+                raise Err("pasang dan nyalakan dulu plugin OAuth Gemini")
+            hid = p["plugin"]
         if not hid:
             raise Err("cara login ini tidak tersedia untuk Hermes")
         script = "hermes auth add %s --type %s" % (hid, "oauth --no-browser" if method == "oauth" else "api-key")
+        if hid == GEMINI_PLUGIN:
+            script = "hermes auth add %s --no-browser" % hid
         label = "%s untuk Hermes (%s)" % (p["name"], "OAuth" if method == "oauth" else "API key")
         return {"login": login_start("hermes", script, label)}
     x = p["oc"].get(method)
