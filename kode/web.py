@@ -433,6 +433,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply(dict({"op": path[5:]}, **swr_flags(q)))
             return
+        if path == "/api/conn":
+            if self.need_ctl():
+                self.ctl_reply(dict({"op": "conn"}, **swr_flags(q)))
+            return
+        if path == "/api/login":
+            if self.need_ctl():
+                self.ctl_reply({"op": "login_poll", "sid": q.get("sid")})
+            return
+        if path == "/api/team":
+            if self.need_ctl():
+                self.ctl_reply({"op": "team"})
+            return
+        if path == "/api/team/file":
+            if self.need_ctl():
+                self.ctl_reply({"op": "team_file_get", "id": q.get("id")})
+            return
         if path == "/api/logs":
             if self.need_ctl():
                 self.ctl_reply(dict({"op": "logs", "source": q.get("src"), "lines": q.get("n")}, **swr_flags(q)))
@@ -443,7 +459,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/api/install/job":
             if self.need_ctl():
-                self.ctl_reply({"op": "install_job"})
+                self.ctl_reply({"op": "install_job", "id": q.get("id")})
             return
         if path == "/api/skill/search":
             if self.need_ctl():
@@ -495,7 +511,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/stop-all": "stop_all", "/api/hermes/resume": "hermes_resume",
                    "/api/openclaw/link": "oc_link", "/api/session/archive": "session_archive",
                    "/api/cron/action": "cron_action", "/api/cron/save": "cron_save",
-                   "/api/skill": "skill_set", "/api/install": "install_start"}
+                   "/api/skill": "skill_set", "/api/install": "install_start",
+                   "/api/team/save": "team_save", "/api/team/file": "team_file_put",
+                   "/api/team/archive": "team_archive", "/api/team/restore": "team_restore",
+                   "/api/conn/login": "conn_login", "/api/conn/remove": "conn_remove",
+                   "/api/conn/custom": "conn_custom", "/api/conn/custom/remove": "conn_custom_remove",
+                   "/api/login/input": "login_input", "/api/login/callback": "login_callback",
+                   "/api/login/cancel": "login_cancel", "/api/mcp/add": "mcp_add", "/api/mcp/login": "mcp_login",
+                   "/api/mcp/test": "mcp_test", "/api/mcp/toggle": "mcp_toggle", "/api/mcp/remove": "mcp_remove"}
             if path not in ops:
                 return self.send_json(404, {"error": "tidak ditemukan"})
             req["op"] = ops[path]

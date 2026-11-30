@@ -109,7 +109,117 @@ TOOLS = [
                ("hermes", "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash -s -- --non-interactive"),
                (None, RESTART_AGENTD)],
      "next": ["sudo -iu hermes hermes setup", "sudo -iu hermes hermes gateway install"]},
+
+    # ---- Produksi konten ----
+    {"id": "ytdlp", "name": "yt-dlp", "group": "konten",
+     "desc": "Unduh video atau audio referensi beserta subtitle dari YouTube dan situs lain. Versi resmi terbaru (bukan paket Ubuntu yang cepat usang).",
+     "cmds": ["yt-dlp"], "ver": "yt-dlp --version", "requires": ["python"], "needs": ["curl"],
+     "steps": [(None, "curl -fsSL -o /usr/local/bin/yt-dlp.new https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp && "
+                      "chmod 755 /usr/local/bin/yt-dlp.new && mv /usr/local/bin/yt-dlp.new /usr/local/bin/yt-dlp && yt-dlp --version")],
+     "latest": "curl -fsSL https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest | jq -r .tag_name"},
+    {"id": "whisper", "name": "whisper.cpp", "group": "konten",
+     "desc": "Transkrip VO atau video menjadi teks dan subtitle (bahasa Indonesia juga), jalan di CPU. Dibangun dari sumber (5-15 menit) dengan model small (±470 MB). Perintah: whisper-cli -m /opt/whisper.cpp/models/ggml-small.bin -l id -f audio.wav",
+     "cmds": ["whisper-cli"], "ver": "git -C /opt/whisper.cpp describe --tags --always", "requires": ["dasar"],
+     "steps": [(None, APT % "cmake"),
+               (None, "rm -rf /opt/whisper.cpp && git clone --depth 1 https://github.com/ggml-org/whisper.cpp /opt/whisper.cpp && "
+                      "cd /opt/whisper.cpp && cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF && "
+                      "cmake --build build -j$(nproc) --config Release && "
+                      "ln -sf /opt/whisper.cpp/build/bin/whisper-cli /usr/local/bin/whisper-cli"),
+               (None, "cd /opt/whisper.cpp && sh ./models/download-ggml-model.sh small && chmod -R a+rX /opt/whisper.cpp")]},
+    {"id": "magick", "name": "ImageMagick", "group": "konten",
+     "desc": "Olah gambar massal: ubah ukuran, potong, beri teks, gabung untuk thumbnail.",
+     "cmds": ["convert", "identify"], "ver": "convert -version | head -1",
+     "steps": [(None, APT % "imagemagick")]},
+    {"id": "fonts", "name": "Paket font", "group": "konten",
+     "desc": "Noto (termasuk emoji), Inter, Montserrat, Roboto, Open Sans. Supaya teks di render Remotion, Chrome, dan thumbnail tidak berantakan.",
+     "pkgs": ["fonts-noto-core", "fonts-noto-color-emoji", "fonts-inter", "fonts-montserrat", "fonts-roboto", "fonts-open-sans"],
+     "ver": "echo $(fc-list : family | sort -u | wc -l) keluarga font",
+     "steps": [(None, APT % "fontconfig fonts-noto-core fonts-noto-color-emoji fonts-inter fonts-montserrat fonts-roboto fonts-open-sans"
+                + " && fc-cache -f")]},
+    {"id": "mediainfo", "name": "MediaInfo", "group": "konten",
+     "desc": "Cek isi berkas video dan audio: resolusi, fps, codec, durasi. Dipakai untuk QA sebelum tayang.",
+     "cmds": ["mediainfo"], "ver": "mediainfo --version | tail -1",
+     "steps": [(None, APT % "mediainfo")]},
+    {"id": "sox", "name": "SoX", "group": "konten",
+     "desc": "Olah audio: potong, normalisasi, hapus hening pada VO. Termasuk dukungan MP3.",
+     "cmds": ["sox"], "ver": "sox --version",
+     "steps": [(None, APT % "sox libsox-fmt-mp3")]},
+
+    # ---- Data analis ----
+    {"id": "duckdb", "name": "DuckDB", "group": "data",
+     "desc": "Query SQL langsung ke CSV, Excel, JSON, dan Parquet besar tanpa server database. Cepat dan hemat RAM.",
+     "cmds": ["duckdb"], "ver": "duckdb --version", "needs": ["curl", "unzip"],
+     "steps": [(None, "curl -fsSL -o /tmp/duckdb.zip https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-$(dpkg --print-architecture).zip && "
+                      "unzip -o /tmp/duckdb.zip -d /usr/local/bin && chmod 755 /usr/local/bin/duckdb && rm -f /tmp/duckdb.zip && duckdb --version")],
+     "latest": "curl -fsSL https://api.github.com/repos/duckdb/duckdb/releases/latest | jq -r .tag_name | sed s/^v//"},
+    {"id": "uv", "name": "uv", "group": "data",
+     "desc": "Pengelola Python yang cepat: agent bisa membuat lingkungan terpisah per proyek tanpa mengotori Python sistem.",
+     "cmds": ["uv"], "ver": "uv --version", "needs": ["curl"],
+     "steps": [(None, "curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh && uv --version")],
+     "latest": "curl -fsSL https://api.github.com/repos/astral-sh/uv/releases/latest | jq -r .tag_name"},
+    {"id": "pydata", "name": "Paket data Python", "group": "data",
+     "desc": "pandas, polars, matplotlib, seaborn, openpyxl, xlsxwriter, pyarrow, duckdb dalam satu lingkungan bersama di /opt/agent-data. Jalankan dengan perintah data-python.",
+     "path": "/usr/local/bin/data-python", "requires": ["uv", "python"],
+     "ver": "data-python -c \"import pandas,polars;print('pandas',pandas.__version__,'· polars',polars.__version__)\"",
+     "steps": [(None, "uv venv --python /usr/bin/python3 /opt/agent-data && "
+                      "VIRTUAL_ENV=/opt/agent-data uv pip install pandas polars matplotlib seaborn openpyxl xlsxwriter pyarrow duckdb && "
+                      "ln -sf /opt/agent-data/bin/python /usr/local/bin/data-python && chmod -R a+rX /opt/agent-data")],
+     "update": [(None, "VIRTUAL_ENV=/opt/agent-data uv pip install -U pandas polars matplotlib seaborn openpyxl xlsxwriter pyarrow duckdb && "
+                       "chmod -R a+rX /opt/agent-data")]},
+    {"id": "miller", "name": "Miller", "group": "data",
+     "desc": "Bersihkan, saring, urutkan, dan ubah CSV/TSV/JSON dari terminal (perintah mlr).",
+     "cmds": ["mlr"], "ver": "mlr --version",
+     "steps": [(None, APT % "miller")]},
+    {"id": "csvkit", "name": "csvkit", "group": "data",
+     "desc": "Kumpulan alat CSV: ringkasan kolom (csvstat), tampilan tabel (csvlook), gabung, ubah ke JSON atau SQL.",
+     "cmds": ["csvlook", "csvstat"], "ver": "csvlook --version",
+     "steps": [(None, APT % "csvkit")]},
+
+    # ---- Dokumen ----
+    {"id": "libreoffice", "name": "LibreOffice", "group": "dokumen",
+     "desc": "Tanpa tampilan (headless): ubah docx, xlsx, pptx ke PDF dan sebaliknya (soffice --headless --convert-to pdf). Sekitar 400 MB.",
+     "cmds": ["soffice"], "ver": "soffice --version",
+     "steps": [(None, APT % "libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui")]},
+    {"id": "pandoc", "name": "Pandoc", "group": "dokumen",
+     "desc": "Ubah Markdown ke Word, HTML, EPUB, atau sebaliknya. Cocok untuk naskah, laporan, dan copy.",
+     "cmds": ["pandoc"], "ver": "pandoc --version | head -1",
+     "steps": [(None, APT % "pandoc")]},
+    {"id": "poppler", "name": "Poppler", "group": "dokumen",
+     "desc": "pdftotext, pdftoppm, pdfinfo, pdfunite: ambil teks dan gambar dari PDF, gabung PDF.",
+     "cmds": ["pdftotext", "pdftoppm"], "ver": "pdftotext -v 2>&1 | head -1",
+     "steps": [(None, APT % "poppler-utils")]},
+    {"id": "tesseract", "name": "Tesseract OCR", "group": "dokumen",
+     "desc": "Baca teks dari gambar dan hasil scan, dengan bahasa Indonesia dan Inggris.",
+     "cmds": ["tesseract"], "ver": "tesseract --version 2>&1 | head -1",
+     "steps": [(None, APT % "tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng")]},
+
+    # ---- Penghubung ----
+    {"id": "rclone", "name": "rclone", "group": "penghubung",
+     "desc": "Sinkron folder server dengan Google Drive dan penyimpanan lain. Pemasang resmi rclone. Login dilakukan di terminal.",
+     "cmds": ["rclone"], "ver": "rclone version | head -1", "needs": ["curl", "unzip"],
+     "steps": [(None, "curl -fsSL https://rclone.org/install.sh -o /tmp/rclone-install.sh && "
+                      "{ bash /tmp/rclone-install.sh; rc=$?; rm -f /tmp/rclone-install.sh; [ $rc -eq 0 ] || [ $rc -eq 3 ]; }")],
+     "latest": "curl -fsSL https://downloads.rclone.org/version.txt | sed 's/.*v//'",
+     "next": ["sudo -iu hermes rclone config"]},
+    {"id": "gh", "name": "GitHub CLI", "group": "penghubung",
+     "desc": "Agent bisa membaca dan mengelola repo, issue, dan PR GitHub. Dari repositori resmi GitHub. Login dilakukan di terminal.",
+     "cmds": ["gh"], "ver": "gh --version | head -1", "needs": ["curl"],
+     "steps": [(None, "install -d -m 0755 /etc/apt/keyrings && "
+                      "curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg && "
+                      "chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg && "
+                      "echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] "
+                      "https://cli.github.com/packages stable main\" > /etc/apt/sources.list.d/github-cli.list && " + APT % "gh")],
+     "next": ["sudo -iu hermes gh auth login"]},
 ]
+# Alat lama tanpa kelompok masuk "Dasar dan agent", kecuali FFmpeg (produksi konten).
+GROUPS = [("dasar", "Dasar dan agent"), ("konten", "Produksi konten"), ("data", "Data analis"),
+          ("dokumen", "Dokumen"), ("penghubung", "Penghubung")]
+for _t in TOOLS:
+    _t.setdefault("group", "konten" if _t["id"] == "ffmpeg" else "dasar")
+# Pembaruan alat yang dipasang dari rilis terbaru = menjalankan langkah pasangnya lagi.
+for _t in TOOLS:
+    if _t.get("latest") and "update" not in _t:
+        _t["update"] = _t["steps"]
 TOOL = {t["id"]: t for t in TOOLS}
 
 

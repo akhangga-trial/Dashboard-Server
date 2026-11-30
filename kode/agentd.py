@@ -18,12 +18,14 @@ import sys
 import threading
 import time
 
+import yaml
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import installer  # noqa: E402  daftar resep pemasangan
 
 SOCK = os.environ.get("SD_SOCK", "/run/server-dash-ctl/ctl.sock")
 FILEOP = "/opt/server-dash/fileop.py"
-VERS = "/var/lib/server-dash/versions"
+VERS = os.environ.get("SD_VERS", "/var/lib/server-dash/versions")
 MAX = 256 * 1024
 KEEP = 50
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
@@ -376,27 +378,32 @@ def versions(agent, name):
 
 
 def save(agent, name, new, base):
+    with wlock:
+        return save_locked(agent, name, new, base)
+
+
+def save_locked(agent, name, new, base):
+    """Seperti save, untuk pemanggil yang sudah memegang wlock."""
     if len(new.encode("utf-8")) > MAX:
         raise Err("terlalu besar")
     user = SYSTEMS[agent["system"]]["user"]
     path = file_path(agent, name)
-    with wlock:
-        old = read_file(user, path)
-        if digest(old) != base:
-            raise Err("conflict")
-        if new == old:
-            return digest(old)
-        if old:
-            d = vdir(agent, name)
-            os.makedirs(d, mode=0o700, exist_ok=True)
-            ts = int(time.time())
-            while os.path.exists(os.path.join(d, "%d.md" % ts)):
-                ts += 1
-            with open(os.path.join(d, "%d.md" % ts), "w", encoding="utf-8") as f:
-                f.write(old)
-            for t in versions(agent, name)[KEEP:]:
-                os.unlink(os.path.join(d, "%d.md" % t))
-        write_file(user, path, new)
+    old = read_file(user, path)
+    if digest(old) != base:
+        raise Err("conflict")
+    if new == old:
+        return digest(old)
+    if old:
+        d = vdir(agent, name)
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        ts = int(time.time())
+        while os.path.exists(os.path.join(d, "%d.md" % ts)):
+            ts += 1
+        with open(os.path.join(d, "%d.md" % ts), "w", encoding="utf-8") as f:
+            f.write(old)
+        for t in versions(agent, name)[KEEP:]:
+            os.unlink(os.path.join(d, "%d.md" % t))
+    write_file(user, path, new)
     print("ubah %s/%s %s: %d -> %d byte" % (agent["system"], agent["id"], name,
                                              len(old.encode()), len(new.encode())), flush=True)
     return digest(new)
@@ -1110,6 +1117,334 @@ def op_sub_restore(req):
     print("pulihkan openclaw/%s dari %s" % (aid, key), flush=True)
     get_agents(True)
     return {"system": "openclaw", "id": aid}
+
+
+# ---------- Tim sub-agent Flash (Hermes) ----------
+# Sub-agent Flash bukan profil Hermes, tetapi anggota tim di pengaturan Hermes
+# (delegation.backend: team, plugin ~/.hermes/plugins/delegation-team). Tiap anggota
+# punya model sendiri di delegation.backends.team.members.<id> dan satu skill
+# skills/creative/team-<id>[-peran]/SKILL.md yang ditempel Flash ke tugasnya. Daftar
+# anggota juga ditulis di bagian "## Roster" skill coreshare-team.
+HM_HOME = os.environ.get("SD_HERMES_HOME", "/home/hermes/.hermes")  # lain dari bawaan hanya untuk uji
+HM_ENV = "" if HM_HOME == "/home/hermes/.hermes" else "HERMES_HOME=%s " % shlex.quote(HM_HOME)
+HM_CONF = HM_HOME + "/config.yaml"
+TEAM_KEY = "delegation.backends.team.members"
+TEAM_SKILLS = HM_HOME + "/skills/creative"
+TEAM_ROSTER_SKILL = "coreshare-team"
+TEAM_ARCH = os.environ.get("SD_TEAM_ARCH", "/var/lib/server-dash/archive/hermes-team")
+TEAM_ARCH_RE = re.compile(r"^[a-z][a-z0-9]{0,19}-\d{10}$")
+MEMBER_RE = re.compile(r"^[a-z][a-z0-9]{0,19}$")
+TEAM_DESC_MAX = 160
+TEAM_FALLBACK_MAX = 2
+
+
+def team_conf():
+    """(delegation.backend, delegation.model, anggota) dibaca langsung dari config.yaml."""
+    try:
+        c = yaml.safe_load(read_file("hermes", HM_CONF) or "") or {}
+    except (yaml.YAMLError, Err):
+        raise Err("pengaturan Hermes tidak terbaca")
+    d = c.get("delegation") if isinstance(c, dict) else None
+    d = d if isinstance(d, dict) else {}
+    m = ((d.get("backends") or {}).get("team") or {}).get("members") or {}
+    m = {k: v for k, v in m.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(m, dict) else {}
+    return str(d.get("backend") or "default"), str(d.get("model") or ""), m
+
+
+def member_id(req):
+    mid = req.get("id")
+    if not isinstance(mid, str) or not MEMBER_RE.match(mid):
+        raise Err("nama anggota hanya huruf kecil dan angka, 1 sampai 20 karakter, diawali huruf")
+    return mid
+
+
+def member_skill(mid, dirs=None):
+    for n in dirs if dirs is not None else lsjson("hermes", "lsdir", TEAM_SKILLS):
+        if (n == "team-" + mid or n.startswith("team-%s-" % mid)) and ID_RE.match(n):
+            return n
+    return None
+
+
+def skill_doc(name):
+    """Agent semu supaya save() (dengan riwayat versi) bisa dipakai untuk berkas skill."""
+    return {"system": "hermes", "id": "skill-" + name,
+            "paths": {"SKILL.md": "%s/%s/SKILL.md" % (TEAM_SKILLS, name)}}
+
+
+def hm_ok(r, what):
+    if r.returncode != 0:
+        print("galat %s:" % what, (r.stdout + r.stderr).decode("utf-8", "replace")[-300:], flush=True)
+        raise Err("pengaturan Hermes gagal diubah")
+
+
+def hm_set_member(mid, spec):
+    r = hm_cli(HM_ENV + "hermes config set %s.%s %s" % (TEAM_KEY, mid, shlex.quote(json.dumps(spec, ensure_ascii=False))),
+               timeout=60)
+    hm_ok(r, "simpan anggota tim")
+    got = team_conf()[2].get(mid) or {}
+    if got.get("model") != spec.get("model") or got.get("description") != spec.get("description"):
+        raise Err("pengaturan Hermes tidak berubah seperti yang diminta")
+
+
+def team_models(members):
+    ids = [i for i, _ in HERMES_MODELS]
+    opts = [{"id": i, "name": n} for i, n in HERMES_MODELS]
+    for s in members.values():
+        for m in [s.get("model")] + [f.get("model") for f in s.get("fallback_providers") or [] if isinstance(f, dict)]:
+            if isinstance(m, str) and MODEL_RE.match(m) and m not in ids:
+                ids.append(m)
+                opts.append({"id": m, "name": m})
+    return opts
+
+
+def clean_desc(v):
+    if not isinstance(v, str):
+        raise Err("peran tidak sah")
+    v = " ".join("".join(c for c in v if c.isprintable()).split())
+    if not v or len(v) > TEAM_DESC_MAX:
+        raise Err("peran harus 1 sampai %d karakter" % TEAM_DESC_MAX)
+    return v
+
+
+def roster_change(add=None, remove=None):
+    """Tambah baris (add) atau buang baris yang menyebut skill `remove` di bagian
+    "## Roster" skill coreshare-team. Mengembalikan baris yang dibuang. Harus
+    dipanggil sambil memegang wlock. Bila bagian itu tidak ada, tidak ada yang diubah."""
+    doc = skill_doc(TEAM_ROSTER_SKILL)
+    text = read_file("hermes", doc["paths"]["SKILL.md"])
+    lines = text.split("\n")
+    try:
+        start = next(i for i, x in enumerate(lines) if x.strip() == "## Roster")
+    except StopIteration:
+        return []
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    removed = []
+    if remove:
+        keep = []
+        for i, x in enumerate(lines):
+            if start < i < end and x.startswith("- ") and ("`%s`" % remove) in x:
+                removed.append(x)
+            else:
+                keep.append(x)
+        end -= len(removed)
+        lines = keep
+    if add:
+        items = [i for i in range(start + 1, end) if lines[i].startswith("- ")]
+        at = items[-1] + 1 if items else start + 1
+        lines[at:at] = list(add)
+    new = "\n".join(lines)
+    if new != text:
+        save_locked(doc, "SKILL.md", new, digest(text))
+    return removed
+
+
+def team_archives():
+    out = []
+    try:
+        names = sorted(os.listdir(TEAM_ARCH), reverse=True)
+    except OSError:
+        return out
+    for n in names:
+        if not TEAM_ARCH_RE.match(n):
+            continue
+        try:
+            with open(os.path.join(TEAM_ARCH, n, "meta.json"), encoding="utf-8") as f:
+                m = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if m.get("restored"):
+            continue
+        s = m.get("spec") or {}
+        out.append({"key": n, "id": m.get("id"), "description": str(s.get("description") or ""),
+                    "model": str(s.get("model") or ""), "archived": m.get("archived")})
+    return out
+
+
+def op_team(req):
+    backend, dmodel, members = team_conf()
+    dirs = lsjson("hermes", "lsdir", TEAM_SKILLS)
+    out = []
+    for mid in sorted(members):
+        if not MEMBER_RE.match(mid):
+            continue
+        s = members[mid]
+        out.append({"id": mid, "description": str(s.get("description") or ""),
+                    "model": str(s.get("model") or ""), "provider": str(s.get("provider") or ""),
+                    "fallback": [str(f.get("model") or "") for f in s.get("fallback_providers") or []
+                                 if isinstance(f, dict)],
+                    "skill": member_skill(mid, dirs)})
+    return {"backend": backend, "default_model": dmodel, "members": out, "models": team_models(members),
+            "archives": team_archives(), "running": gateway_running("hermes")}
+
+
+def op_team_save(req):
+    create = req.get("create") is True
+    mid = member_id(req)
+    desc = clean_desc(req.get("description"))
+    model, fb = req.get("model"), req.get("fallback")
+    if not isinstance(fb, list) or len(fb) > TEAM_FALLBACK_MAX or not all(isinstance(x, str) for x in fb):
+        raise Err("model cadangan tidak sah")
+    instr = req.get("instructions") if create else None
+    if create and (not isinstance(instr, str) or len(instr.encode("utf-8")) > MAX // 2):
+        raise Err("instruksi tidak sah")
+    with wlock:
+        backend, _, members = team_conf()
+        if backend != "team":
+            raise Err("Flash tidak memakai tim sub-agent (delegation.backend bukan team)")
+        old = members.get(mid)
+        if create and old is not None:
+            raise Err("sudah ada anggota bernama %s" % mid)
+        if not create and old is None:
+            raise Err("anggota tidak ada di pengaturan")
+        old = old or {}
+        ids = [o["id"] for o in team_models(members)]
+        spec = dict(old)
+        if model != old.get("model"):
+            if not isinstance(model, str) or model not in ids:
+                raise Err("model tidak ada di daftar")
+            spec["provider"], spec["model"] = hermes_provider(model), model
+        prev = {f.get("model"): f for f in old.get("fallback_providers") or [] if isinstance(f, dict)}
+        chain = []
+        for m in fb:
+            if m == spec["model"] or m in [c["model"] for c in chain]:
+                continue
+            if m in prev:
+                chain.append(dict(prev[m]))
+            elif m in ids:
+                chain.append({"provider": hermes_provider(m), "model": m})
+            else:
+                raise Err("model cadangan tidak ada di daftar")
+        if chain:
+            spec["fallback_providers"] = chain
+        else:
+            spec.pop("fallback_providers", None)
+        spec["description"] = desc
+        skill = "team-" + mid
+        if create:
+            if member_skill(mid) or os.path.exists(os.path.join(TEAM_SKILLS, skill)):
+                raise Err("folder skill %s sudah ada; pakai nama lain" % skill)
+        hm_set_member(mid, spec)
+        if create:
+            name = mid.capitalize()
+            body = instr.replace("\r\n", "\n").strip()
+            text = ("---\nname: %s\ndescription: %s\n---\n# %s: %s\nKamu adalah %s, %s di tim core share.\n\n%s\n"
+                    % (skill, json.dumps("Use when Flash dispatches %s (%s)." % (name, desc), ensure_ascii=False),
+                       name, desc, name, desc, body or "(Instruksi belum diisi; isi lewat dashboard.)"))
+            try:
+                hm_ok(hm_cli("mkdir -m 775 %s" % shlex.quote(os.path.join(TEAM_SKILLS, skill)), timeout=20),
+                      "buat folder skill")
+                write_file("hermes", os.path.join(TEAM_SKILLS, skill, "SKILL.md"), text)
+                roster_change(add=["- **%s**: %s (skill `%s`)" % (name, desc, skill)])
+            except Err:
+                raise Err("anggota sudah ada di pengaturan Hermes, tetapi skill atau daftar tim gagal ditulis")
+    print("%s anggota tim hermes/%s: %s" % ("buat" if create else "ubah", mid, spec.get("model")), flush=True)
+    return op_team({})
+
+
+def op_team_file_get(req):
+    mid = member_id(req)
+    if mid not in team_conf()[2]:
+        raise Err("anggota tidak ada di pengaturan")
+    skill = member_skill(mid)
+    if not skill:
+        raise Err("skill anggota ini tidak ditemukan")
+    doc = skill_doc(skill)
+    text = read_file("hermes", doc["paths"]["SKILL.md"])
+    return {"skill": skill, "content": text, "hash": digest(text)}
+
+
+def op_team_file_put(req):
+    mid = member_id(req)
+    content, base = req.get("content"), req.get("base")
+    if not isinstance(content, str) or not isinstance(base, str):
+        raise Err("permintaan tidak sah")
+    skill = member_skill(mid)
+    if not skill or mid not in team_conf()[2]:
+        raise Err("skill anggota ini tidak ditemukan")
+    return {"hash": save(skill_doc(skill), "SKILL.md", content.replace("\r\n", "\n"), base)}
+
+
+def op_team_archive(req):
+    mid = member_id(req)
+    with wlock:
+        members = team_conf()[2]
+        spec = members.get(mid)
+        if spec is None:
+            raise Err("anggota tidak ada di pengaturan")
+        skill = member_skill(mid)
+        ts = int(time.time())
+        d = os.path.join(TEAM_ARCH, "%s-%d" % (mid, ts))
+        os.makedirs(d, mode=0o700)
+        if skill:
+            r = subprocess.run(["tar", "-C", TEAM_SKILLS, "-czf", os.path.join(d, "skill.tar.gz"), skill],
+                               capture_output=True, timeout=120)
+            if r.returncode != 0:
+                print("galat tar:", r.stderr.decode("utf-8", "replace")[-300:], flush=True)
+                raise Err("arsip gagal dibuat; anggota tidak diubah")
+        meta = {"id": mid, "spec": spec, "skill": skill, "archived": ts}
+        with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=1)
+        try:
+            hm_ok(hm_cli(HM_ENV + "hermes config unset %s.%s" % (TEAM_KEY, mid), timeout=60), "hapus anggota tim")
+            if mid in team_conf()[2]:
+                raise Err("anggota belum terhapus dari pengaturan Hermes")
+        except Err:
+            shutil.rmtree(d, ignore_errors=True)  # anggota tetap ada; jangan tinggalkan arsip yang bisa "dipulihkan"
+            raise
+        try:
+            meta["roster"] = roster_change(remove=skill) if skill else []
+        except Err as e:
+            print("galat daftar tim saat arsip:", e, flush=True)
+            meta["roster"] = []
+        with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f, ensure_ascii=False, indent=1)
+        if skill:
+            shutil.rmtree(os.path.join(TEAM_SKILLS, skill))
+    print("arsip anggota tim hermes/%s -> %s" % (mid, d), flush=True)
+    return op_team({})
+
+
+def op_team_restore(req):
+    key = req.get("key")
+    if not isinstance(key, str) or not TEAM_ARCH_RE.match(key):
+        raise Err("arsip tidak dikenal")
+    d = os.path.join(TEAM_ARCH, key)
+    try:
+        with open(os.path.join(d, "meta.json"), encoding="utf-8") as f:
+            m = json.load(f)
+    except (OSError, ValueError):
+        raise Err("arsip tidak dikenal")
+    mid, spec, skill = m.get("id"), m.get("spec"), m.get("skill")
+    if m.get("restored"):
+        raise Err("arsip ini sudah dipulihkan")
+    if not isinstance(mid, str) or not MEMBER_RE.match(mid) or not isinstance(spec, dict) \
+            or (skill is not None and (not isinstance(skill, str) or not ID_RE.match(skill))):
+        raise Err("arsip tidak sah")
+    with wlock:
+        backend, _, members = team_conf()
+        if backend != "team":
+            raise Err("Flash tidak memakai tim sub-agent (delegation.backend bukan team)")
+        if mid in members:
+            raise Err("sudah ada anggota bernama %s" % mid)
+        if skill and os.path.exists(os.path.join(TEAM_SKILLS, skill)):
+            raise Err("folder skill %s masih ada; pulihkan manual" % skill)
+        if skill:
+            r = subprocess.run(["tar", "-C", TEAM_SKILLS, "-xzf", os.path.join(d, "skill.tar.gz"), skill],
+                               capture_output=True, timeout=120)
+            if r.returncode != 0:
+                raise Err("berkas arsip gagal dibuka")
+        hm_set_member(mid, spec)
+        lines = [x for x in m.get("roster") or [] if isinstance(x, str) and "\n" not in x]
+        if lines:
+            try:
+                roster_change(add=lines)
+            except Err as e:
+                print("galat daftar tim saat pulihkan:", e, flush=True)
+        m["restored"] = int(time.time())
+        with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump(m, f, ensure_ascii=False, indent=1)
+    print("pulihkan anggota tim hermes/%s dari %s" % (mid, key), flush=True)
+    return op_team({})
 
 
 # ---------- Tahap 4: serah-tugas, pekerjaan berjalan, persetujuan izin, rem ----------
@@ -1975,9 +2310,21 @@ def has_cmd(c):
     return bool(shutil.which(c, path="/usr/local/bin:/usr/bin:/bin"))
 
 
+def missing_pkgs(pkgs):
+    try:
+        r = subprocess.run(["dpkg-query", "-W", "-f=${Package} ${db:Status-Status}\n"] + list(pkgs),
+                           capture_output=True, timeout=20)
+    except Exception:
+        return list(pkgs)
+    ok = {ln.split()[0] for ln in r.stdout.decode().splitlines() if ln.endswith(" installed")}
+    return [p for p in pkgs if p not in ok]
+
+
 def tool_installed(t):
     if "path" in t:
         return os.path.exists(t["path"])
+    if "pkgs" in t:
+        return not missing_pkgs(t["pkgs"])
     return all(has_cmd(c) for c in t["cmds"])
 
 
@@ -1992,12 +2339,17 @@ def tool_version(t):
 
 
 def tool_state(t):
-    d = {k: t.get(k) for k in ("id", "name", "desc")}
+    d = {k: t.get(k) for k in ("id", "name", "desc", "group")}
     d["next"] = t.get("next", [])
     d["installed"] = tool_installed(t)
     # Sebagian: beberapa perintahnya sudah ada (misalnya python3 ada tapi pip3 belum).
-    d["lacking"] = [] if d["installed"] or "path" in t else [c for c in t["cmds"] if not has_cmd(c)]
-    if len(d["lacking"]) == len(t.get("cmds", [])):
+    if d["installed"] or "path" in t:
+        d["lacking"] = []
+    elif "pkgs" in t:
+        d["lacking"] = missing_pkgs(t["pkgs"])
+    else:
+        d["lacking"] = [c for c in t["cmds"] if not has_cmd(c)]
+    if len(d["lacking"]) == len(t.get("cmds") or t.get("pkgs") or []):
         d["lacking"] = []
     d["available"] = not t.get("arch") or t["arch"] == server_arch()
     d["version"] = tool_version(t) if d["installed"] or d["lacking"] else ""
@@ -2005,7 +2357,8 @@ def tool_state(t):
                      if not tool_installed(installer.TOOL[r])]
                     + ["%s (dari Alat dasar)" % c for c in t.get("needs", []) if not has_cmd(c)])
     d["can_update"] = bool(t.get("update")) and d["installed"]
-    d["latest"] = latest_version(t) if d["can_update"] else ""
+    d["checks_latest"] = bool(t.get("latest"))
+    d["latest"] = latest_version(t) if d["can_update"] and d["checks_latest"] else ""
     d["outdated"] = bool(d["latest"]) and ver_tuple(d["latest"]) > ver_tuple(d["version"])
     return d
 
@@ -2065,10 +2418,11 @@ def job_info(job, tail=300):
         return None
     try:
         with open(inst_path(job, ".log"), encoding="utf-8", errors="replace") as f:
-            lines = f.read().splitlines()[-tail:]
+            lines = f.read().splitlines()[-tail:] if tail else []
     except OSError:
         lines = []
     d = {"id": job, "label": req.get("label", ""), "kind": req.get("kind"), "tool": req.get("tool"),
+         "ref": req.get("ref"), "system": req.get("system"),
          "started": int(job) / 1000.0, "log": lines}
     try:
         with open(inst_path(job, ".result")) as f:
@@ -2097,11 +2451,28 @@ def op_install_status(req):
     for t in ts:
         t.join()
     oc = [{"id": a["id"], "name": a["name"]} for a in get_agents() if a["system"] == "openclaw"]
-    return {"tools": out, "job": last_job(), "oc_agents": oc}
+    return {"tools": out, "groups": installer.GROUPS, "job": last_job(), "history": history(),
+            "oc_agents": oc}
+
+
+def history(n=10):
+    """Ringkasan pemasangan sebelumnya (tanpa log), terbaru dulu, tidak termasuk yang terakhir."""
+    out = []
+    for j in reversed(inst_jobs()[:-1][-n:]):
+        d = job_info(j, tail=0)
+        if d:
+            d.pop("log", None)
+            out.append(d)
+    return out
 
 
 def op_install_job(req):
-    return {"job": last_job()}
+    jid = req.get("id")
+    if jid is None:
+        return {"job": last_job()}
+    if not isinstance(jid, str) or not installer.JOB_RE.match(jid) or jid not in inst_jobs():
+        raise Err("pemasangan tidak dikenal")
+    return {"job": job_info(jid)}
 
 
 def op_install_start(req):
@@ -2222,6 +2593,651 @@ def op_skill_search(req):
     return {"results": out}
 
 
+
+# ---------- Koneksi: penyedia model AI dan server MCP ----------
+# Semua login lewat perintah resmi Hermes/OpenClaw yang dijalankan di terminal semu (pty)
+# sebagai user agentnya. Dashboard hanya meneruskan tampilan terminal dan jawaban pemilik
+# (kode, key) ke prompt perintah itu; key tidak pernah masuk argumen perintah atau log.
+import fcntl  # noqa: E402
+import pty  # noqa: E402
+import select  # noqa: E402
+import signal  # noqa: E402
+import struct  # noqa: E402
+import termios  # noqa: E402
+import urllib.parse  # noqa: E402
+
+LOGIN_TTL = 600
+LOGIN_OUT_MAX = 40000
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>]")
+login_lock = threading.Lock()
+login = {"s": None}       # satu sesi login pada satu waktu
+CONN_TTL = 120
+cstate = new_state()
+vstate["conn"] = cstate   # ikut ditandai basi oleh invalidate() setelah perubahan
+MCP_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+CUSTOM_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]+(/[A-Za-z0-9._~%!$&'()*+,;=:@/?#-]*)?$")
+KEY_RE = re.compile(r"^[\x21-\x7e]{8,600}$")
+HM_OPTIONAL_MCPS = HM_HOME + "/hermes-agent/optional-mcps"
+
+# Penyedia model. hm/oc: cara login per sistem -> id penyedia di sistem itu.
+PROVIDERS = [
+    {"id": "claude", "name": "Claude", "icon": "claude",
+     "desc": "Model Claude (Opus, Sonnet, Haiku, Fable). Dipakai Flash dan agent OpenClaw.",
+     "hm": {"oauth": "anthropic", "api": "anthropic"}, "oc": {"api": "anthropic"},
+     "oauth_label": "Langganan Claude (Pro/Max)", "api_label": "API key Anthropic (console.anthropic.com)",
+     "oc_oauth_note": "Di OpenClaw, Claude langganan memakai login Claude CLI yang sudah ada di server; dari sini hanya API key."},
+    {"id": "openai", "name": "OpenAI / ChatGPT", "icon": "openai",
+     "desc": "Model GPT lewat langganan ChatGPT (Codex) atau API key OpenAI.",
+     "hm": {"oauth": "openai-codex", "api": "openai-api"}, "oc": {"oauth": ("openai", "device-code"), "api": "openai"},
+     "oauth_label": "Langganan ChatGPT (Plus/Pro)", "api_label": "API key OpenAI (platform.openai.com)"},
+    {"id": "nous", "name": "Nous Portal", "icon": "nous",
+     "desc": "Portal bawaan Hermes: model Nous dan Tool Gateway.",
+     "hm": {"oauth": "nous"}, "oc": {}, "oauth_label": "Akun Nous"},
+    {"id": "gemini", "name": "Google Gemini", "icon": "gemini",
+     "desc": "Model Gemini lewat API key Google AI Studio.",
+     "hm": {"api": "gemini"}, "oc": {"api": "google"}, "api_label": "API key Google AI Studio (aistudio.google.com/apikey)",
+     "no_oauth": "Login akun Google untuk Gemini tidak disediakan: jalur seperti Antigravity sudah dicabut dan dilarang aturan OpenClaw."},
+    {"id": "openrouter", "name": "OpenRouter", "icon": "openrouter",
+     "desc": "Satu key untuk ratusan model dari banyak penyedia; bayar per pemakaian.",
+     "hm": {"api": "openrouter"}, "oc": {"oauth": ("openrouter", "oauth"), "api": "openrouter"},
+     "oauth_label": "Akun OpenRouter (hanya OpenClaw)", "api_label": "API key OpenRouter (openrouter.ai/keys)"},
+    {"id": "deepseek", "name": "DeepSeek", "icon": "deepseek",
+     "desc": "Model DeepSeek (chat dan reasoner), murah untuk tugas panjang.",
+     "hm": {"api": "deepseek"}, "oc": {"api": "deepseek"}, "api_label": "API key DeepSeek (platform.deepseek.com)"},
+]
+PROV = {p["id"]: p for p in PROVIDERS}
+HM_PROV_TILE = {"anthropic": "claude", "openai-codex": "openai", "openai-api": "openai", "nous": "nous",
+                "gemini": "gemini", "openrouter": "openrouter", "deepseek": "deepseek"}
+OC_PROV_TILE = {"anthropic": "claude", "claude-cli": "claude", "openai": "openai", "google": "gemini",
+                "openrouter": "openrouter", "deepseek": "deepseek"}
+
+# MCP tambahan di luar katalog Hermes (dicek dari sumber resmi masing-masing, 28 Nov 2026).
+MCP_EXTRA = [
+    {"name": "higgsfield", "title": "Higgsfield", "desc": "Generate video dan gambar AI di akun Higgsfield (butuh langganan berbayar).",
+     "url": "https://mcp.higgsfield.ai/mcp", "auth": "oauth", "group": "Desain dan video"},
+    {"name": "playwright", "title": "Playwright", "desc": "Kendalikan browser: buka halaman, klik, isi formulir, tangkapan layar. Butuh Node dan Chrome.",
+     "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--headless"], "group": "Riset dan web"},
+    {"name": "fetch", "title": "Fetch", "desc": "Ambil isi satu halaman web sebagai teks (server resmi modelcontextprotocol). Butuh uv.",
+     "command": "uvx", "args": ["mcp-server-fetch"], "group": "Riset dan web"},
+    {"name": "brave-search", "title": "Brave Search", "desc": "Pencarian web dan berita lewat Brave Search API (server resmi Brave).",
+     "command": "npx", "args": ["-y", "@brave/brave-search-mcp-server", "--transport", "stdio"], "env_key": "BRAVE_API_KEY",
+     "group": "Riset dan web"},
+    {"name": "firecrawl", "title": "Firecrawl", "desc": "Ambil isi situs (termasuk banyak halaman) jadi teks bersih (server resmi Firecrawl).",
+     "command": "npx", "args": ["-y", "firecrawl-mcp"], "env_key": "FIRECRAWL_API_KEY", "group": "Riset dan web"},
+]
+# MCP resmi yang tidak ada di katalog Hermes tetapi sudah dipakai di server.
+MCP_KNOWN = {"capcut": {"title": "CapCut", "desc": "MCP resmi CapCut (rilis baru): susun dan edit proyek CapCut dari agent."}}
+MCP_GROUP = {"canva": "Desain dan video", "capcut": "Desain dan video", "figma": "Desain dan video", "gamma": "Desain dan video",
+             "cloudinary": "Desain dan video", "comfy-cloud": "Desain dan video", "miro": "Desain dan video",
+             "notion": "Produktivitas", "airtable": "Produktivitas", "asana": "Produktivitas", "clickup": "Produktivitas",
+             "todoist": "Produktivitas", "monday": "Produktivitas", "dropbox": "Produktivitas", "calendly": "Produktivitas",
+             "craft": "Produktivitas", "linear": "Produktivitas", "atlassian": "Produktivitas", "fireflies": "Produktivitas",
+             "wordpress-com": "Produktivitas", "webflow": "Produktivitas",
+             "context7": "Riset dan web", "deepwiki": "Riset dan web", "wolfram": "Riset dan web", "hugging_face": "Riset dan web",
+             "microsoft-learn": "Riset dan web", "twelve-data": "Riset dan web"}
+
+
+# ---- terminal semu untuk login ----
+def clean_out(t):
+    t = ANSI_RE.sub("", t).replace("\r\n", "\n")
+    out = []
+    for line in t.split("\n"):
+        if "\r" in line:          # bilah progres menimpa barisnya sendiri
+            line = line.split("\r")[-1]
+        out.append(line)
+    return "\n".join(out)
+
+
+def login_public(s):
+    if not s:
+        return None
+    return {"id": s["id"], "label": s["label"], "out": s["out"][-LOGIN_OUT_MAX:], "done": s["done"],
+            "rc": s["rc"], "started": s["started"], "secret_prompt": s["secret"]}
+
+
+def login_reader(s):
+    fd = s["fd"]
+    try:
+        while True:
+            if time.time() - s["started"] > LOGIN_TTL:
+                os.kill(s["pid"], signal.SIGTERM)
+                s["out"] += "\n[Waktu login habis (10 menit); dihentikan.]\n"
+                break
+            r, _, _ = select.select([fd], [], [], 1.0)
+            if not r:
+                continue
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            txt = clean_out(data.decode("utf-8", "replace"))
+            s["out"] = (s["out"] + txt)[-LOGIN_OUT_MAX * 2:]
+            tail = s["out"][-300:].lower()
+            s["secret"] = bool(re.search(r"(api key|token|secret|password|kata sandi)[^\n]*:\s*\**\s*$", tail))
+    finally:
+        try:
+            _, st = os.waitpid(s["pid"], 0)
+            s["rc"] = os.waitstatus_to_exitcode(st)
+        except ChildProcessError:
+            s["rc"] = s["rc"] if s["rc"] is not None else -1
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        s["done"] = True
+        invalidate(["conn"])
+        print("login %s selesai (kode %s)" % (s["label"], s["rc"]), flush=True)
+
+
+def login_start(user, script, label):
+    """Jalankan perintah login tetap sebagai `user` di pty. `script` hanya berisi teks tetap
+    dan nilai yang sudah lolos regex; jawaban pemilik dikirim lewat login_input."""
+    with login_lock:
+        cur = login["s"]
+        if cur and not cur["done"]:
+            raise Err("masih ada login yang berjalan: " + cur["label"])
+        pw = pwd.getpwnam(user)
+        pid, fd = pty.fork()
+        if pid == 0:  # anak: langsung exec, tanpa menyentuh state thread lain
+            try:
+                os.execve("/usr/sbin/runuser", ["runuser", "-l", user, "-c", script],
+                          {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                           "TERM": "dumb", "LANG": "C.UTF-8", "COLUMNS": "400", "NO_COLOR": "1"})
+            finally:
+                os._exit(127)
+        try:
+            fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 400, 0, 0))
+        except OSError:
+            pass
+        s = {"id": str(int(time.time() * 1000)), "label": label, "pid": pid, "fd": fd, "out": "", "done": False,
+             "rc": None, "started": time.time(), "secret": False, "user": pw.pw_name}
+        login["s"] = s
+    threading.Thread(target=login_reader, args=(s,), daemon=True).start()
+    print("login dimulai: %s" % label, flush=True)
+    return login_public(s)
+
+
+def cur_login(req):
+    s = login["s"]
+    if not s or req.get("sid") != s["id"]:
+        raise Err("sesi login tidak dikenal; mulai lagi")
+    return s
+
+
+def op_login_poll(req):
+    return {"login": login_public(cur_login(req))}
+
+
+def op_login_input(req):
+    s = cur_login(req)
+    text = req.get("text")
+    if s["done"]:
+        raise Err("login sudah selesai")
+    if not isinstance(text, str) or len(text) > 4096 or any(c in text for c in "\r\n\x03\x04"):
+        raise Err("isian tidak sah")
+    os.write(s["fd"], text.encode("utf-8") + b"\r")
+    # Isian tidak dicatat. Yang tampil di layar hanya yang ditampilkan perintahnya sendiri
+    # (prompt key menutupinya dengan bintang).
+    s["out"] += "\n" if s["secret"] else ""
+    return {"login": login_public(s)}
+
+
+def op_login_callback(req):
+    """Teruskan alamat localhost hasil login di browser pemilik ke pendengar callback perintah login."""
+    s = cur_login(req)
+    url = req.get("url")
+    if s["done"]:
+        raise Err("login sudah selesai")
+    if not isinstance(url, str) or len(url) > 4000:
+        raise Err("alamat tidak sah")
+    u = urllib.parse.urlsplit(url.strip())
+    if u.scheme != "http" or u.hostname not in ("localhost", "127.0.0.1", "::1") or not u.port:
+        raise Err("tempel alamat lengkap yang diawali http://localhost:… atau http://127.0.0.1:…")
+    import urllib.request
+    target = urllib.parse.urlunsplit(("http", "127.0.0.1:%d" % u.port, u.path or "/", u.query, ""))
+    try:
+        with urllib.request.urlopen(target, timeout=20) as r:
+            code = r.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except Exception:
+        raise Err("perintah login tidak sedang menunggu di alamat itu (mungkin sudah habis waktunya)")
+    s["out"] += "\n[Alamat dari browser diteruskan ke perintah login (jawaban %s).]\n" % code
+    return {"login": login_public(s)}
+
+
+def op_login_cancel(req):
+    s = cur_login(req)
+    if not s["done"]:
+        try:
+            os.killpg(os.getpgid(s["pid"]), signal.SIGTERM)
+        except OSError:
+            try:
+                os.kill(s["pid"], signal.SIGTERM)
+            except OSError:
+                pass
+    return {"ok": True}
+
+
+# ---- status penyedia model ----
+HM_AUTH_HEAD = re.compile(r"^(\S+) \((\d+) credentials?\):\s*$")
+HM_AUTH_ROW = re.compile(r"^\s+#(\d+)\s+(.*\S)\s+(\S+)\s+id=([A-Za-z0-9]+)")
+
+
+def hm_auth_list():
+    r = hm_cli("hermes auth list", timeout=60)
+    out, cur = [], None
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        m = HM_AUTH_HEAD.match(line)
+        if m:
+            cur = m.group(1)
+            continue
+        m = HM_AUTH_ROW.match(line)
+        if m and cur:
+            out.append({"provider": cur, "label": m.group(2).strip()[:80], "type": m.group(3), "id": m.group(4)})
+    if r.returncode != 0:
+        raise Err("daftar login Hermes tidak terbaca")
+    return out
+
+
+def oc_status(aid):
+    d = first_json(oc_cli("openclaw models status --json --agent %s" % aid, timeout=120).stdout)
+    a = d.get("auth") or {}
+    rows = []
+    st = {p.get("provider"): p.get("status") for p in ((a.get("oauth") or {}).get("providers") or [])}
+    for p in a.get("providers") or []:
+        prov = p.get("provider")
+        prof = p.get("profiles") or {}
+        eff = p.get("effective") or {}
+        if eff.get("kind") == "synthetic":
+            rows.append({"provider": prov, "label": str(eff.get("detail") or "")[:80], "type": "cli", "status": "ok"})
+            continue
+        for lb in prof.get("labels") or []:
+            rows.append({"provider": prov, "label": str(lb)[:100], "type": "profile", "status": st.get(prov) or "ok"})
+    return rows
+
+
+def hm_conf_full():
+    try:
+        c = yaml.safe_load(read_file("hermes", HM_CONF) or "") or {}
+    except (yaml.YAMLError, Err):
+        raise Err("pengaturan Hermes tidak terbaca")
+    return c if isinstance(c, dict) else {}
+
+
+def build_conn():
+    oc_agents = [a for a in get_agents() if a["system"] == "openclaw"]
+    fns = [hm_auth_list, hm_conf_full, oc_conf] + [(lambda aid=a["id"]: oc_status(aid)) for a in oc_agents]
+    res = par(*fns)
+    errors = []
+    hm_rows = res[0][1] if res[0][0] else []
+    if not res[0][0]:
+        errors.append("Login Hermes tidak terbaca.")
+    hc = res[1][1] if res[1][0] else {}
+    oc = res[2][1] if res[2][0] else {}
+    tiles = {p["id"]: {"hermes": [], "openclaw": []} for p in PROVIDERS}
+    tiles["custom"] = {"hermes": [], "openclaw": []}
+    for r in hm_rows:
+        t = HM_PROV_TILE.get(r["provider"])
+        if t:
+            tiles[t]["hermes"].append(dict(r, status="ok"))
+    for i, a in enumerate(oc_agents):
+        ok, rows = res[3 + i]
+        if not ok:
+            errors.append("Login OpenClaw agent %s tidak terbaca." % a["name"])
+            continue
+        for r in rows:
+            t = OC_PROV_TILE.get(r["provider"])
+            if t:
+                tiles[t]["openclaw"].append(dict(r, agent=a["name"], agent_id=a["id"]))
+    custom = []
+    for name, v in (hc.get("providers") or {}).items():
+        if isinstance(v, dict) and isinstance(name, str):
+            custom.append({"name": name, "url": str(v.get("api") or v.get("base_url") or "")[:200],
+                           "key_env": str(v.get("key_env") or ""), "system": "hermes"})
+    provs = []
+    for p in PROVIDERS:
+        d = {k: p.get(k) for k in ("id", "name", "icon", "desc", "oauth_label", "api_label", "no_oauth", "oc_oauth_note")}
+        d["methods"] = {"hermes": sorted(p["hm"]), "openclaw": sorted(p["oc"])}
+        d["accounts"] = tiles[p["id"]]
+        provs.append(d)
+    mcp = build_mcp(hc, oc)
+    return {"providers": provs, "custom": custom, "oc_agents": [{"id": a["id"], "name": a["name"], "main": a["main"]} for a in oc_agents],
+            "mcp": mcp, "errors": errors}
+
+
+def op_conn(req):
+    out = cached(cstate, build_conn, CONN_TTL, req)
+    s = login["s"]
+    out["login"] = login_public(s) if s and not s["done"] else None
+    return out
+
+
+def oc_main_agent(req):
+    aid = req.get("agent")
+    for a in get_agents():
+        if a["system"] == "openclaw" and (a["id"] == aid or (aid is None and a["main"])):
+            return a
+    raise Err("agent OpenClaw tidak dikenal")
+
+
+def op_conn_login(req):
+    p = PROV.get(req.get("provider"))
+    system, method = req.get("system"), req.get("method")
+    if not p or system not in SYSTEMS or method not in ("oauth", "api"):
+        raise Err("permintaan tidak sah")
+    if system == "hermes":
+        hid = p["hm"].get(method)
+        if not hid:
+            raise Err("cara login ini tidak tersedia untuk Hermes")
+        script = "hermes auth add %s --type %s" % (hid, "oauth --no-browser" if method == "oauth" else "api-key")
+        label = "%s untuk Hermes (%s)" % (p["name"], "OAuth" if method == "oauth" else "API key")
+        return {"login": login_start("hermes", script, label)}
+    x = p["oc"].get(method)
+    if not x:
+        raise Err("cara login ini tidak tersedia untuk OpenClaw")
+    a = oc_main_agent(req)
+    if method == "api":
+        script = "openclaw models auth paste-api-key --provider %s --agent %s" % (x, a["id"])
+    else:
+        script = "openclaw models auth login --provider %s --method %s --agent %s" % (x[0], x[1], a["id"])
+    label = "%s untuk OpenClaw %s (%s)" % (p["name"], a["name"], "OAuth" if method == "oauth" else "API key")
+    return {"login": login_start("openclaw", script, label)}
+
+
+def op_conn_remove(req):
+    """Putuskan satu login Hermes. Login OpenClaw hanya bisa dihapus saat gateway mati,
+    jadi diarahkan ke halaman Models di OpenClaw Control."""
+    prov, cid = req.get("provider"), req.get("id")
+    if prov not in HM_PROV_TILE or not isinstance(cid, str) or not re.match(r"^[A-Za-z0-9]{3,40}$", cid):
+        raise Err("permintaan tidak sah")
+    if not any(r["provider"] == prov and r["id"] == cid for r in hm_auth_list()):
+        raise Err("login itu tidak ada")
+    with wlock:
+        r = hm_cli("hermes auth remove %s %s" % (prov, cid), timeout=60)
+    hm_ok(r, "hapus login")
+    print("hapus login hermes %s %s" % (prov, cid), flush=True)
+    return {"ok": True}
+
+
+def env_name(name):
+    return re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_API_KEY"
+
+
+OC_ENV = OC_HOME + "/.env"
+
+
+def set_env_line(key, value, user="hermes"):
+    """Tulis/ganti satu baris KEY=value di ~/.hermes/.env (atau ~/.openclaw/.env untuk user
+    openclaw). value None = hapus barisnya. Berkas dijaga 600 (hanya pemiliknya)."""
+    path = HM_HOME + "/.env" if user == "hermes" else OC_ENV
+    run = hm_cli if user == "hermes" else oc_cli
+    r = run("umask 077; touch %s; chmod 600 %s" % (path, path), timeout=20)
+    if r.returncode != 0:
+        raise Err("berkas .env tidak bisa disiapkan")
+    lines = [ln for ln in read_file(user, path).split("\n") if not ln.startswith(key + "=")]
+    while lines and lines[-1] == "":
+        lines.pop()
+    if value is not None:
+        lines.append("%s=%s" % (key, value))
+    write_file(user, path, "\n".join(lines) + "\n")
+
+
+def op_conn_custom(req):
+    name, url, key = req.get("name"), req.get("url"), req.get("key")
+    if not isinstance(name, str) or not CUSTOM_RE.match(name):
+        raise Err("nama: huruf kecil, angka, dan tanda hubung, 2-31 karakter")
+    if not isinstance(url, str) or not URL_RE.match(url.strip()):
+        raise Err("alamat harus diawali http:// atau https://")
+    if key not in (None, "") and (not isinstance(key, str) or not KEY_RE.match(key.strip())):
+        raise Err("key tidak sah")
+    if name in HM_PROV_TILE or name in ("custom", "providers"):
+        raise Err("nama itu dipakai penyedia bawaan")
+    spec = {"api": url.strip()}
+    with wlock:
+        if key:
+            ev = env_name(name)
+            set_env_line(ev, key.strip())
+            spec["key_env"] = ev
+        r = hm_cli(HM_ENV + "hermes config set providers.%s %s" % (name, shlex.quote(json.dumps(spec))), timeout=60)
+    hm_ok(r, "simpan endpoint")
+    print("endpoint hermes %s -> %s%s" % (name, spec["api"], " (dengan key)" if key else ""), flush=True)
+    return {"ok": True}
+
+
+def op_conn_custom_remove(req):
+    name = req.get("name")
+    if not isinstance(name, str) or not CUSTOM_RE.match(name):
+        raise Err("nama tidak sah")
+    hc = hm_conf_full()
+    v = (hc.get("providers") or {}).get(name)
+    if not isinstance(v, dict):
+        raise Err("endpoint itu tidak ada")
+    with wlock:
+        r = hm_cli(HM_ENV + "hermes config unset providers.%s" % name, timeout=60)
+        hm_ok(r, "hapus endpoint")
+        ev = v.get("key_env")
+        if isinstance(ev, str) and ev == env_name(name):
+            set_env_line(ev, None)
+    print("hapus endpoint hermes %s" % name, flush=True)
+    return {"ok": True}
+
+
+# ---- MCP ----
+def hm_catalog():
+    out = []
+    try:
+        names = sorted(os.listdir(HM_OPTIONAL_MCPS))
+    except OSError:
+        names = []
+    for n in names:
+        try:
+            with open(os.path.join(HM_OPTIONAL_MCPS, n, "manifest.yaml"), encoding="utf-8") as f:
+                m = yaml.safe_load(f) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        tr = m.get("transport") or {}
+        name = str(m.get("name") or n)
+        if not MCP_NAME_RE.match(name):
+            continue
+        e = {"name": name, "title": name.replace("_", " ").replace("-", " ").title(),
+             "desc": " ".join(str(m.get("description") or "").split())[:300],
+             "auth": str((m.get("auth") or {}).get("type") or "none"), "official": True, "source": "hermes",
+             "group": MCP_GROUP.get(name, "Lainnya")}
+        if tr.get("type") in ("http", "sse") and isinstance(tr.get("url"), str) and URL_RE.match(tr["url"]):
+            e["url"] = tr["url"]
+        elif tr.get("type") == "stdio":
+            e["stdio"] = True
+        else:
+            continue
+        out.append(e)
+    for x in MCP_EXTRA:
+        e = dict(x, official=True, source="extra")
+        e.setdefault("auth", "env" if x.get("env_key") else "none")
+        out.append(e)
+    return out
+
+
+def build_mcp(hc, oc):
+    servers = {}
+    for name, v in (hc.get("mcp_servers") or {}).items():
+        if isinstance(v, dict) and isinstance(name, str):
+            s = servers.setdefault(name, {"name": name, "hermes": None, "openclaw": None})
+            s["hermes"] = {"url": str(v.get("url") or "")[:200], "command": str(v.get("command") or "")[:80],
+                           "auth": str(v.get("auth") or ""), "enabled": v.get("enabled", True) is not False}
+    for name, v in ((oc.get("mcp") or {}).get("servers") or {}).items():
+        if isinstance(v, dict) and isinstance(name, str):
+            s = servers.setdefault(name, {"name": name, "hermes": None, "openclaw": None})
+            s["openclaw"] = {"url": str(v.get("url") or "")[:200], "command": str(v.get("command") or "")[:80],
+                             "auth": str(v.get("auth") or ""), "enabled": v.get("enabled", True) is not False}
+    cat = hm_catalog()
+    byname = {c["name"]: c for c in cat}
+    for s in servers.values():
+        c = byname.get(s["name"]) or MCP_KNOWN.get(s["name"])
+        s["title"] = c["title"] if c else s["name"]
+        s["desc"] = c["desc"] if c else ""
+        s["official"] = bool(c)
+    return {"servers": sorted(servers.values(), key=lambda s: s["name"]),
+            "catalog": [c for c in cat if c["name"] not in servers]}
+
+
+def mcp_spec(req):
+    """Definisi server dari katalog atau dari isian pemilik: (nama, spec umum, env_key)."""
+    name = req.get("name")
+    if not isinstance(name, str) or not MCP_NAME_RE.match(name):
+        raise Err("nama: huruf kecil, angka, - dan _, diawali huruf, maks. 40")
+    c = next((x for x in hm_catalog() if x["name"] == name), None) if req.get("catalog") else None
+    if req.get("catalog"):
+        if not c:
+            raise Err("tidak ada di katalog")
+        return name, c, c.get("env_key")
+    url, cmd, auth = req.get("url"), req.get("command"), req.get("auth")
+    if url:
+        if not isinstance(url, str) or not URL_RE.match(url.strip()) or not url.startswith("https://"):
+            raise Err("alamat MCP harus diawali https://")
+        if auth not in ("none", "oauth", "header"):
+            raise Err("cara login tidak sah")
+        return name, {"name": name, "url": url.strip(), "auth": auth}, None
+    if isinstance(cmd, str) and cmd.strip():
+        parts = shlex.split(cmd.strip())
+        if not parts or parts[0] not in ("npx", "uvx", "node", "python3", "bunx") or len(cmd) > 300 \
+                or any(re.search(r"[;&|`$<>\\]", p) for p in parts):
+            raise Err("perintah harus diawali npx, uvx, bunx, node, atau python3, tanpa karakter shell")
+        return name, {"name": name, "command": parts[0], "args": parts[1:], "auth": "none"}, None
+    raise Err("isi alamat atau perintah")
+
+
+def op_mcp_add(req):
+    name, spec, env_key = mcp_spec(req)
+    targets = req.get("targets")
+    if not isinstance(targets, list) or not targets or any(t not in SYSTEMS for t in targets):
+        raise Err("pilih Hermes, OpenClaw, atau keduanya")
+    secret = req.get("secret")
+    if (env_key or spec.get("auth") == "header") and (not isinstance(secret, str) or not KEY_RE.match(secret.strip())):
+        raise Err("key/token wajib diisi")
+    secret = secret.strip() if isinstance(secret, str) else None
+    done = []
+    with wlock:
+        if "hermes" in targets:
+            if spec.get("stdio"):
+                raise Err("server ini dipasang lewat katalog Hermes saja")
+            if spec.get("source") == "hermes":
+                r = hm_cli("hermes mcp install %s" % name, timeout=180)
+            else:
+                cfg = {"enabled": True}
+                if spec.get("url"):
+                    cfg["url"] = spec["url"]
+                    if spec.get("auth") == "oauth":
+                        cfg["auth"] = "oauth"
+                    elif spec.get("auth") == "header":
+                        ev = env_name("mcp-" + name)
+                        set_env_line(ev, secret)
+                        cfg["headers"] = {"Authorization": "Bearer ${%s}" % ev}
+                else:
+                    cfg["command"], cfg["args"] = spec["command"], spec["args"]
+                    if env_key:
+                        set_env_line(env_key, secret)
+                        cfg["env"] = {env_key: "${%s}" % env_key}
+                r = hm_cli(HM_ENV + "hermes config set mcp_servers.%s %s" % (name, shlex.quote(json.dumps(cfg))),
+                           timeout=60)
+            hm_ok(r, "tambah MCP Hermes")
+            done.append("Hermes")
+        if "openclaw" in targets:
+            if spec.get("stdio"):
+                raise Err("server ini hanya tersedia untuk Hermes")
+            cfg = {}
+            if spec.get("url"):
+                cfg = {"url": spec["url"], "transport": "streamable-http"}
+                if spec.get("auth") == "oauth":
+                    cfg["auth"] = "oauth"
+                elif spec.get("auth") == "header":
+                    ev = env_name("mcp-" + name)
+                    set_env_line(ev, secret, "openclaw")
+                    cfg["headers"] = {"Authorization": "Bearer ${%s}" % ev}
+            else:
+                cfg = {"command": spec["command"], "args": spec["args"]}
+                if env_key:
+                    set_env_line(env_key, secret, "openclaw")
+                    cfg["env"] = {env_key: "${%s}" % env_key}
+            r = oc_cli("openclaw mcp set %s %s" % (name, shlex.quote(json.dumps(cfg))), timeout=120)
+            if r.returncode != 0:
+                print("galat MCP OpenClaw:", (r.stdout + r.stderr).decode("utf-8", "replace")[-300:], flush=True)
+                raise Err("MCP gagal ditambahkan ke OpenClaw" + (" (Hermes sudah)" if done else ""))
+            done.append("OpenClaw")
+    print("MCP %s ditambahkan ke %s" % (name, ", ".join(done)), flush=True)
+    return {"ok": True, "oauth": spec.get("auth") == "oauth", "done": done}
+
+
+def mcp_existing(req):
+    name, system = req.get("name"), req.get("system")
+    if not isinstance(name, str) or not MCP_NAME_RE.match(name) or system not in SYSTEMS:
+        raise Err("permintaan tidak sah")
+    if system == "hermes":
+        if name not in (hm_conf_full().get("mcp_servers") or {}):
+            raise Err("MCP itu tidak ada di Hermes")
+    elif name not in ((oc_conf().get("mcp") or {}).get("servers") or {}):
+        raise Err("MCP itu tidak ada di OpenClaw")
+    return name, system
+
+
+def op_mcp_login(req):
+    name, system = mcp_existing(req)
+    if system == "hermes":
+        return {"login": login_start("hermes", "hermes mcp login %s" % name, "Login MCP %s untuk Hermes" % name)}
+    return {"login": login_start("openclaw", "openclaw mcp login %s" % name, "Login MCP %s untuk OpenClaw" % name)}
+
+
+def op_mcp_test(req):
+    name, system = mcp_existing(req)
+    if system == "hermes":
+        r = hm_cli("hermes mcp test %s" % name, timeout=120)
+    else:
+        r = oc_cli("openclaw mcp probe %s" % name, timeout=120)
+    out = clean_out((r.stdout + r.stderr).decode("utf-8", "replace"))
+    out = "\n".join(x for x in out.splitlines() if "DEP_" not in x and "trace-deprecation" not in x)
+    return {"ok": r.returncode == 0, "out": out[-6000:]}
+
+
+def op_mcp_toggle(req):
+    name, system = mcp_existing(req)
+    en = req.get("enabled")
+    if not isinstance(en, bool):
+        raise Err("permintaan tidak sah")
+    with wlock:
+        if system == "hermes":
+            r = hm_cli(HM_ENV + "hermes config set mcp_servers.%s.enabled %s" % (name, "true" if en else "false"), timeout=60)
+            hm_ok(r, "nyala/mati MCP")
+        else:
+            r = oc_cli("openclaw mcp configure %s --%s" % (name, "enable" if en else "disable"), timeout=120)
+            if r.returncode != 0:
+                cur = ((oc_conf().get("mcp") or {}).get("servers") or {}).get(name) or {}
+                cur = dict(cur, enabled=en)
+                r = oc_cli("openclaw mcp set %s %s" % (name, shlex.quote(json.dumps(cur))), timeout=120)
+                if r.returncode != 0:
+                    raise Err("MCP OpenClaw gagal diubah")
+    print("MCP %s/%s %s" % (system, name, "nyala" if en else "mati"), flush=True)
+    return {"ok": True}
+
+
+def op_mcp_remove(req):
+    name, system = mcp_existing(req)
+    with wlock:
+        if system == "hermes":
+            r = hm_cli("hermes mcp remove %s" % name, timeout=60)
+            if r.returncode != 0:
+                r = hm_cli(HM_ENV + "hermes config unset mcp_servers.%s" % name, timeout=60)
+            hm_ok(r, "hapus MCP")
+        else:
+            r = oc_cli("openclaw mcp unset %s" % name, timeout=120)
+            if r.returncode != 0:
+                raise Err("MCP OpenClaw gagal dihapus")
+    print("MCP %s/%s dihapus" % (system, name), flush=True)
+    return {"ok": True}
+
+
 OPS = {"oc_link": op_oc_link, "agents": op_agents, "agent": op_agent, "file_get": op_file_get,
        "file_put": op_file_put, "card_put": op_card_put, "version_get": op_version_get,
        "chat": op_chat, "chat_status": op_chat_status, "chat_send": op_chat_send,
@@ -2234,10 +3250,16 @@ OPS = {"oc_link": op_oc_link, "agents": op_agents, "agent": op_agent, "file_get"
        "cron_action": op_cron_action, "cron_save": op_cron_save, "logs": op_logs,
        "skills": op_skills, "skill_set": op_skill_set,
        "install_status": op_install_status, "install_job": op_install_job,
-       "install_start": op_install_start, "skill_search": op_skill_search}
+       "install_start": op_install_start, "skill_search": op_skill_search,
+       "team": op_team, "team_save": op_team_save, "team_file_get": op_team_file_get,
+       "team_file_put": op_team_file_put, "team_archive": op_team_archive, "team_restore": op_team_restore,
+       "conn": op_conn, "conn_login": op_conn_login, "conn_remove": op_conn_remove, "conn_custom": op_conn_custom,
+       "conn_custom_remove": op_conn_custom_remove, "login_poll": op_login_poll, "login_input": op_login_input,
+       "login_callback": op_login_callback, "login_cancel": op_login_cancel, "mcp_add": op_mcp_add,
+       "mcp_login": op_mcp_login, "mcp_test": op_mcp_test, "mcp_toggle": op_mcp_toggle, "mcp_remove": op_mcp_remove}
 READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status", "usage", "model",
             "archives", "work", "sessions", "cron", "logs", "skills", "install_status",
-            "install_job", "skill_search"}
+            "install_job", "skill_search", "team", "team_file_get", "conn", "login_poll", "mcp_test"}
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -2277,7 +3299,7 @@ def main():
     os.makedirs(VERS, mode=0o700, exist_ok=True)
     # Panaskan data yang lambat dibuat supaya kunjungan pertama ke tab Agent tidak menunggu.
     def warm():
-        for fn in (get_agents, oc_models, lambda: op_usage({}), lambda: op_work({}),
+        for fn in (get_agents, oc_models, lambda: op_usage({}), lambda: op_work({}), lambda: op_conn({}),
                    lambda: op_sessions({}), lambda: op_cron({}), lambda: op_skills({}),
                    lambda: [latest_version(t) for t in installer.TOOLS if t.get("update")]):
             try:

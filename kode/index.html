@@ -181,6 +181,66 @@ input[type=search],input[type=datetime-local]{font:inherit;color:inherit;backgro
 .sk .nm{font-weight:600}
 .sk .ds{font-size:13px;color:var(--ink2)}
 .sk .mt{grid-column:2;font-size:12px;color:var(--muted)}
+/* Sudut membulat untuk seluruh dashboard (permintaan pemilik 28 Nov 2026), menimpa sudut siku gaya Hermes di atas. */
+:root{--r:12px;--r-sm:8px}
+.card,.rows,.panel,.logbox,.hchat{border-radius:var(--r)}
+.btn,textarea,select,input[type=text],input[type=search],input[type=password],input[type=url],input[type=datetime-local],
+pre.cmd,.pre,.files button,.tip,.sidefoot button,#menuBtn,.hbtn{border-radius:var(--r-sm)}
+.tag,.pill{border-radius:999px}
+.pill{padding:2px 8px}
+.bub{border-radius:var(--r)}
+.nv[aria-current="page"]{border-radius:0 var(--r-sm) var(--r-sm) 0}
+.logbox{overflow:auto}
+/* Ubin alat dan skill di halaman Pemasangan */
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:10px}
+.tile{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 8px 12px;background:rgba(6,38,38,.85);
+  border:1px solid var(--border);border-radius:var(--r);color:inherit;font:inherit;cursor:pointer;text-align:center;min-width:0}
+.tile:hover,.tile:focus-visible{border-color:var(--axis);background:rgba(255,230,203,.05)}
+.tile[aria-pressed="true"]{border-color:var(--ink);background:rgba(255,230,203,.08)}
+.tile .logo svg{width:44px;height:44px;display:block}
+.tile .nm{font-size:13px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+.tile .ver{font:11px var(--mono);color:var(--muted);margin-top:-4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .st{position:absolute;top:7px;right:7px;width:10px;height:10px;border-radius:50%}
+.st.on{background:var(--good)}.st.lock{background:var(--warn)}.st.off{border:1.5px solid var(--muted)}.st.bad{background:var(--crit)}
+.st.upd{background:var(--warn);box-shadow:0 0 0 3px rgba(255,189,56,.25)}
+.st.run{background:var(--ink);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+.tile .bdg{position:absolute;top:6px;left:6px;font-size:9px;padding:1px 6px}
+.tile .ttip{position:absolute;z-index:10;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);width:250px;padding:10px 12px;background:#021212;
+  border:1px solid var(--axis);border-radius:var(--r-sm);box-shadow:0 6px 20px rgba(0,0,0,.5);font-size:12.5px;line-height:1.45;color:var(--ink2);
+  text-align:left;opacity:0;visibility:hidden;transition:opacity .12s;pointer-events:none;font-weight:400}
+.tile .ttip b{display:block;color:var(--ink);font-size:13px;margin-bottom:3px}
+.tile .ttip .m{display:block;font:11px var(--mono);color:var(--muted);margin-top:6px}
+.tile:hover .ttip,.tile:focus-visible .ttip{opacity:1;visibility:visible}
+.act{margin-top:12px;border:1px solid var(--ink);border-radius:var(--r);padding:14px 16px;background:rgba(255,230,203,.04)}
+.act .hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.act .hd strong{font-size:15px}
+.gh{font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:18px 0 8px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:12px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend .st{position:static;display:inline-block;width:9px;height:9px;border-radius:50%}
+.hist{list-style:none;margin:12px 0 0;padding:0}
+.hist li{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--grid);font-size:14px}
+.hist .s{font-size:12px;color:var(--ink2)}
+.linkbtn{font:inherit;font-size:12px;color:var(--ink);background:none;border:0;padding:0;text-decoration:underline;cursor:pointer}
+details summary{cursor:pointer;font-size:13px;color:var(--ink2);margin-top:8px}
+/* Halaman Koneksi */
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--border);border-radius:999px;padding:3px;gap:2px}
+.seg button{font:600 12px var(--mono);letter-spacing:.04em;color:var(--ink2);background:none;border:0;border-radius:999px;padding:6px 14px;cursor:pointer}
+.seg button[aria-pressed="true"]{color:var(--on);background:var(--ink)}
+.seg button:disabled{opacity:.4;cursor:not-allowed}
+.sysc{display:flex;gap:4px;justify-content:center}
+.sysc b{font:600 9.5px var(--mono);padding:1px 6px;border-radius:999px;border:1px solid var(--border);color:var(--muted)}
+.sysc b.on{color:var(--on);background:var(--good);border-color:var(--good)}
+.tile.add{border-style:dashed;justify-content:center;color:var(--ink2)}
+.tile.add .plus{font-size:30px;line-height:44px;height:44px}
+.gh2{font-size:12.5px;font-weight:600;color:var(--ink2);margin:14px 0 8px}
+.steps{margin:10px 0 0;padding-left:20px;font-size:13.5px;color:var(--ink2)}
+.steps li{margin:4px 0}
+pre.term{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;min-height:80px;margin-top:12px}
+.callout{border-left:3px solid var(--warn);padding:8px 12px;background:rgba(255,189,56,.06);border-radius:0 var(--r-sm) var(--r-sm) 0;font-size:13px;color:var(--ink2)}
+input[type=password],input[type=url]{font:inherit;color:inherit;background:var(--page);border:1px solid var(--border);padding:7px 10px;width:100%;max-width:360px}
+.act .bar strong{min-width:80px}
 </style>
 </head>
 <body>
@@ -196,6 +256,7 @@ input[type=search],input[type=datetime-local]{font:inherit;color:inherit;backgro
     <button class="nv" data-v="log"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Log</button>
     <button class="nv" data-v="skill"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>Skills &amp; kanal</button>
     <button class="nv" data-v="pasang"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>Pemasangan</button>
+    <button class="nv" data-v="koneksi"><svg viewBox="0 0 24 24"><path d="M9 15l6-6M10 6l1-1a4.2 4.2 0 0 1 6 6l-1 1M14 18l-1 1a4.2 4.2 0 0 1-6-6l1-1"/></svg>Koneksi</button>
   </nav>
   <div class="sidesub">Dashboard bawaan</div>
   <a class="nv" href="/hermes/" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>Hermes ↗</a>
@@ -220,6 +281,7 @@ input[type=search],input[type=datetime-local]{font:inherit;color:inherit;backgro
   <section id="vLog" hidden></section>
   <section id="vSkill" hidden></section>
   <section id="vPasang" hidden></section>
+  <section id="vKoneksi" hidden></section>
 
   <section id="vServer">
   <h2>Kondisi server</h2>
@@ -427,7 +489,7 @@ function statePill(run){var st=h('span','state');st.appendChild(h('span','dot '+
 
 var VIEWS={server:['vServer','Server',''],agents:['vAgents','Agent','agent'],rem:['vRem','Pekerjaan & rem','rem'],
   sesi:['vSesi','Sesi','sesi'],cron:['vCron','Tugas terjadwal','cron'],log:['vLog','Log','log'],skill:['vSkill','Skills & kanal','skill'],
-  pasang:['vPasang','Pemasangan','pasang']};
+  pasang:['vPasang','Pemasangan','pasang'],koneksi:['vKoneksi','Koneksi','koneksi']};
 function setView(name){
   Object.keys(VIEWS).forEach(function(k){$(VIEWS[k][0]).hidden=k!==name});
   Array.prototype.forEach.call(document.querySelectorAll('#nav .nv'),function(b){
@@ -436,7 +498,7 @@ function setView(name){
   menu(false);
 }
 function showTab(name){
-  clearTimeout(workTimer);clearTimeout(logTimer);clearTimeout(pasangTimer);
+  clearTimeout(workTimer);clearTimeout(logTimer);clearTimeout(pasangTimer);clearTimeout(konTimer);
   setView(name);
   history.replaceState(null,'',VIEWS[name][2]?'#'+VIEWS[name][2]:location.pathname);
   if(name==='agents')agentList();
@@ -446,6 +508,7 @@ function showTab(name){
   else if(name==='log')logView();
   else if(name==='skill')skillView();
   else if(name==='pasang')pasangView();
+  else if(name==='koneksi')konView();
   else if(last)render(last);
 }
 Array.prototype.forEach.call(document.querySelectorAll('#nav .nv'),function(b){b.onclick=function(){showTab(b.dataset.v)}});
@@ -481,6 +544,7 @@ function agentList(){
       });
       box.appendChild(grid);
       if(g==='OpenClaw')subTools(box);
+      if(g==='Hermes')teamTools(box);
     });
     box.appendChild(h('p','note','Pilih agent untuk chat, mengganti model, melihat pemakaian token, mengganti nama, mengatur serah-tugas, dan mengubah kartu peran serta berkas aturannya.'));
     usageSummary(box);
@@ -816,6 +880,115 @@ function subTools(box){
       area.appendChild(h('p','note','Memulihkan mengembalikan berkas workspace (aturan, ingatan), nama, model, larangan alat, dan izin serah-tugas. Riwayat percakapan lama tidak kembali ke OpenClaw, tetapi tetap tersimpan di arsip server.'));
     }).catch(function(e){area.textContent='';area.appendChild(h('p','msg err',emsg(e)))});
   };
+}
+
+/* ---------- Tim sub-agent Flash (Hermes) ---------- */
+function teamTools(box){
+  box.appendChild(h('h2',null,'Tim sub-agent Flash'));
+  var p=h('div','panel');box.appendChild(p);
+  p.appendChild(h('p','note','Memuat tim…'));
+  function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
+  var seq=0;
+  function field(label,hint,el){
+    var w=h('div','field'),l=h('label',null,label);el.id='tm'+(++seq);l.htmlFor=el.id;
+    w.appendChild(l);if(hint)w.appendChild(h('div','hint',hint));w.appendChild(el);return w;
+  }
+  function modelSel(r,cur,none){
+    var sel=h('select');
+    if(none){var o=h('option',null,'(tidak ada)');o.value='';sel.appendChild(o)}
+    r.models.forEach(function(o){var op=h('option',null,o.name+' ('+shortModel(o.id)+')');op.value=o.id;sel.appendChild(op)});
+    sel.value=cur||'';return sel;
+  }
+  function form(r,area,m){ // m: anggota yang diubah; null untuk anggota baru
+    area.textContent='';
+    var nm=null,ins=null;
+    if(!m){nm=h('input');nm.type='text';nm.maxLength=20;
+      area.appendChild(field('Nama','Huruf kecil dan angka saja, misalnya "dina". Flash memakai nama ini saat memberi tugas; tidak bisa diganti setelah dibuat.',nm))}
+    var ds=h('input');ds.type='text';ds.maxLength=160;ds.value=m?m.description:'';
+    area.appendChild(field('Peran','Satu kalimat pendek, misalnya "Agent Thumbnail (konsep dan teks thumbnail)". Flash memilih anggota berdasarkan peran ini.',ds));
+    var ms=modelSel(r,m?m.model:'claude-sonnet-5-5');area.appendChild(field('Model',null,ms));
+    var f1=modelSel(r,m&&m.fallback[0]||'',true),f2=modelSel(r,m&&m.fallback[1]||'',true);
+    area.appendChild(field('Model cadangan 1','Dipakai otomatis kalau model utama kena batas kuota atau gagal. Sebaiknya dari akun lain (ChatGPT vs Claude).',f1));
+    area.appendChild(field('Model cadangan 2',null,f2));
+    if(!m){ins=h('textarea','code');ins.rows=10;ins.spellcheck=false;
+      ins.placeholder='Tugas: …\nMasukan: …\nHasil: tulis ke path yang diberikan Flash, akhiri dengan ringkasan.\nAturan: …';
+      area.appendChild(field('Instruksi','Ditulis ke skill team-<nama>. Flash menempelkan skill ini di awal setiap tugas untuk anggota ini. Bisa diubah lagi nanti.',ins))}
+    var bar=h('div','bar'),go=h('button','btn',m?'Simpan':'Tambah anggota'),cc=h('button','btn sec','Batal'),msg=h('span','msg');
+    cc.onclick=function(){area.textContent=''};
+    go.onclick=function(){
+      var body={id:m?m.id:nm.value.trim().toLowerCase(),description:ds.value,model:ms.value,
+        fallback:[f1.value,f2.value].filter(Boolean),create:!m};
+      if(!m)body.instructions=ins.value;
+      go.disabled=true;msg.className='msg';msg.textContent='Menyimpan… (sekitar 10 detik)';
+      api('/api/team/save',body).then(function(r2){draw(r2,(m?cap(m.id)+' disimpan':cap(body.id)+' ditambahkan ke tim')+' pukul '+clock(Date.now()/1000)+'.')})
+        .catch(function(e){msg.className='msg err';msg.textContent=emsg(e);go.disabled=false});
+    };
+    bar.appendChild(go);bar.appendChild(cc);bar.appendChild(msg);area.appendChild(bar);
+    if(m)skillEditor(m,area);
+    (nm||ds).focus();
+  }
+  function skillEditor(m,area){
+    var w=h('div');area.appendChild(w);
+    w.appendChild(h('div','sub3','Instruksi'+(m.skill?' (skill '+m.skill+')':'')));
+    if(!m.skill){w.appendChild(h('p','note','Skill anggota ini tidak ditemukan di skills/creative.'));return}
+    w.appendChild(h('p','note','Memuat…'));
+    api('/api/team/file?id='+encodeURIComponent(m.id)).then(function(f){
+      w.removeChild(w.lastChild);
+      var ta=h('textarea','code');ta.value=f.content;ta.spellcheck=false;ta.setAttribute('aria-label','Instruksi '+cap(m.id));w.appendChild(ta);
+      var bar=h('div','bar'),sv=h('button','btn','Simpan instruksi'),msg=h('span','msg'),hash=f.hash;
+      sv.onclick=function(){sv.disabled=true;msg.className='msg';msg.textContent='Menyimpan…';
+        api('/api/team/file',{id:m.id,content:ta.value,base:hash}).then(function(r){hash=r.hash;msg.className='msg ok';msg.textContent='Tersimpan pukul '+clock(Date.now()/1000)+'. Berlaku untuk tugas berikutnya.'})
+        .catch(function(e){msg.className='msg err';msg.textContent=emsg(e)}).then(function(){sv.disabled=false})};
+      bar.appendChild(sv);bar.appendChild(msg);w.appendChild(bar);
+      w.appendChild(h('p','note','Flash juga boleh mengubah skill ini sendiri. Versi sebelumnya disimpan di server setiap kali disimpan dari sini.'));
+    }).catch(function(e){w.textContent='';w.appendChild(h('p','msg err',emsg(e)))});
+  }
+  function draw(r,okText){
+    p.textContent='';
+    if(okText)p.appendChild(h('p','msg ok',okText));
+    if(r.backend!=='team'){
+      p.appendChild(h('p','note','Flash tidak memakai tim sub-agent (pengaturan delegation.backend: '+r.backend+'). Sub-agent yang dibuat Flash memakai model '+shortModel(r.default_model)+'; ganti di halaman Flash.'));
+      return;
+    }
+    if(r.members.length){
+      var ul=h('ul','wl');
+      r.members.forEach(function(m){
+        var li=h('li');li.appendChild(h('div','name',cap(m.id)+' · '+m.description));
+        li.appendChild(h('div','s','Model '+shortModel(m.model)+(m.fallback.length?' · cadangan '+m.fallback.map(shortModel).join(', '):'')+' · '+(m.skill?'skill '+m.skill:'skill tidak ditemukan')));
+        var b=h('div','bar'),ed=h('button','btn sec','Ubah'),ar=h('button','btn warn','Arsipkan'),msg=h('span','msg'),slot=h('div'),armed=false;
+        ed.onclick=function(){if(slot.firstChild){slot.textContent='';return}form(r,slot,m)};
+        ar.onclick=function(){
+          if(!armed){armed=true;ar.textContent='Yakin? Tekan sekali lagi';msg.className='msg err';msg.textContent=cap(m.id)+' dikeluarkan dari tim; pengaturan dan skill-nya disimpan di arsip dan bisa dipulihkan.';
+            setTimeout(function(){if(armed){armed=false;ar.textContent='Arsipkan';msg.textContent=''}},8000);return}
+          armed=false;ar.disabled=true;msg.className='msg';msg.textContent='Mengarsipkan…';
+          api('/api/team/archive',{id:m.id}).then(function(r2){draw(r2,cap(m.id)+' diarsipkan pukul '+clock(Date.now()/1000)+'.')})
+            .catch(function(e){msg.className='msg err';msg.textContent=emsg(e);ar.disabled=false;ar.textContent='Arsipkan'});
+        };
+        b.appendChild(ed);b.appendChild(ar);b.appendChild(msg);li.appendChild(b);li.appendChild(slot);ul.appendChild(li);
+      });
+      p.appendChild(ul);
+    }else p.appendChild(h('p','note','Belum ada anggota tim.'));
+    var tl=h('div','bar'),nb=h('button','btn','+ Tambah anggota'),ab=h('button','btn sec','Arsip anggota ('+r.archives.length+')'),area=h('div');
+    tl.appendChild(nb);tl.appendChild(ab);p.appendChild(tl);p.appendChild(area);
+    nb.onclick=function(){form(r,area,null)};
+    ab.onclick=function(){
+      area.textContent='';
+      if(!r.archives.length){area.appendChild(h('p','note','Belum ada anggota yang diarsipkan.'));return}
+      var ul=h('ul','wl');
+      r.archives.forEach(function(x){
+        var li=h('li');li.appendChild(h('div','name',cap(x.id)+' · '+x.description));
+        li.appendChild(h('div','s',shortModel(x.model)+' · diarsipkan '+dateStr(x.archived)));
+        var b=h('div','bar'),rb=h('button','btn sec','Pulihkan'),m=h('span','msg');
+        rb.onclick=function(){rb.disabled=true;m.className='msg';m.textContent='Memulihkan…';
+          api('/api/team/restore',{key:x.key}).then(function(r2){draw(r2,cap(x.id)+' kembali ke tim pukul '+clock(Date.now()/1000)+'.')})
+            .catch(function(e){m.className='msg err';m.textContent=emsg(e);rb.disabled=false})};
+        b.appendChild(rb);b.appendChild(m);li.appendChild(b);ul.appendChild(li);
+      });
+      area.appendChild(ul);
+    };
+    p.appendChild(h('p','note','Anggota tim adalah sub-agent yang dipanggil Flash untuk satu tugas lalu selesai. Mereka tidak punya chat sendiri dan tidak mengingat tugas sebelumnya. Perubahan disimpan ke pengaturan Hermes (delegation.backends.team) dan berlaku untuk tugas berikutnya; tugas yang sedang berjalan tetap memakai model lama. Anggota baru juga dicatat di bagian Roster skill coreshare-team supaya Flash tahu kapan memakainya.'));
+  }
+  api('/api/team').then(function(r){draw(r)}).catch(function(e){p.textContent='';p.appendChild(h('p','msg err',emsg(e)))});
 }
 
 function managePanel(d,body,a){
@@ -1176,85 +1349,201 @@ function skillView(){
 }
 
 /* ---------- Pemasangan alat server dan skill agent ---------- */
+/* Logo dari Simple Icons 16.38.1 (CC0, simpleicons.org). [warna merek, path SVG 24x24]. */
+var ICONS={"python":["3776AB","M11.858 0c-.978.005-1.913.088-2.736.234C6.7.662 6.26 1.558 6.26 3.21v2.182h5.725v.727H4.111c-1.664 0-3.121 1-3.577 2.903-.526 2.181-.549 3.542 0 5.82.407 1.694 1.379 2.902 3.043 2.902h1.969v-2.616c0-1.89 1.635-3.557 3.576-3.557h5.72c1.591 0 2.862-1.31 2.862-2.91v-5.45c0-1.553-1.309-2.718-2.863-2.977A18 18 0 0 0 11.858 0M8.762 1.755c.591 0 1.074.491 1.074 1.095 0 .601-.483 1.087-1.074 1.087A1.08 1.08 0 0 1 7.688 2.85c0-.604.48-1.095 1.074-1.095m9.656 4.364v2.543c0 1.971-1.671 3.63-3.577 3.63H9.122c-1.566 0-2.862 1.34-2.862 2.91v5.452c0 1.551 1.349 2.464 2.862 2.91 1.813.532 3.55.628 5.72 0 1.44-.418 2.862-1.258 2.862-2.91V18.47h-5.719v-.727h8.582c1.664 0 2.284-1.16 2.862-2.903.598-1.793.573-3.518 0-5.819-.41-1.656-1.196-2.903-2.862-2.903zm-3.216 13.807a1.08 1.08 0 0 1 1.074 1.088c0 .604-.48 1.094-1.074 1.094-.592 0-1.075-.49-1.075-1.094 0-.601.483-1.088 1.075-1.088"],"node":["5FA04E","M11.998,24c-0.321,0-0.641-0.084-0.922-0.247l-2.936-1.737c-0.438-0.245-0.224-0.332-0.08-0.383 c0.585-0.203,0.703-0.25,1.328-0.604c0.065-0.037,0.151-0.023,0.218,0.017l2.256,1.339c0.082,0.045,0.197,0.045,0.272,0l8.795-5.076 c0.082-0.047,0.134-0.141,0.134-0.238V6.921c0-0.099-0.053-0.192-0.137-0.242l-8.791-5.072c-0.081-0.047-0.189-0.047-0.271,0 L3.075,6.68C2.99,6.729,2.936,6.825,2.936,6.921v10.15c0,0.097,0.054,0.189,0.139,0.235l2.409,1.392 c1.307,0.654,2.108-0.116,2.108-0.89V7.787c0-0.142,0.114-0.253,0.256-0.253h1.115c0.139,0,0.255,0.112,0.255,0.253v10.021 c0,1.745-0.95,2.745-2.604,2.745c-0.508,0-0.909,0-2.026-0.551L2.28,18.675c-0.57-0.329-0.922-0.945-0.922-1.604V6.921 c0-0.659,0.353-1.275,0.922-1.603l8.795-5.082c0.557-0.315,1.296-0.315,1.848,0l8.794,5.082c0.57,0.329,0.924,0.944,0.924,1.603 v10.15c0,0.659-0.354,1.273-0.924,1.604l-8.794,5.078C12.643,23.916,12.324,24,11.998,24z M19.099,13.993 c0-1.9-1.284-2.406-3.987-2.763c-2.731-0.361-3.009-0.548-3.009-1.187c0-0.528,0.235-1.233,2.258-1.233 c1.807,0,2.473,0.389,2.747,1.607c0.024,0.115,0.129,0.199,0.247,0.199h1.141c0.071,0,0.138-0.031,0.186-0.081 c0.048-0.054,0.074-0.123,0.067-0.196c-0.177-2.098-1.571-3.076-4.388-3.076c-2.508,0-4.004,1.058-4.004,2.833 c0,1.925,1.488,2.457,3.895,2.695c2.88,0.282,3.103,0.703,3.103,1.269c0,0.983-0.789,1.402-2.642,1.402 c-2.327,0-2.839-0.584-3.011-1.742c-0.02-0.124-0.126-0.215-0.253-0.215h-1.137c-0.141,0-0.254,0.112-0.254,0.253 c0,1.482,0.806,3.248,4.655,3.248C17.501,17.007,19.099,15.91,19.099,13.993z"],"ffmpeg":["007808","M21.72 17.91V6.5l-.53-.49L9.05 18.52l-1.29-.06L24 1.53l-.33-.95-11.93 1-5.75 6.6v-.23l4.7-5.39-1.38-.77-9.11.77v2.85l1.91.46v.01l.19-.01-.56.66v10.6c.609-.126 1.22-.241 1.83-.36L14.12 5.22l.83-.04L0 21.44l9.67.82 1.35-.77 6.82-6.74v2.15l-5.72 5.57 11.26.95.35-.94v-3.16l-3.29-.18c.434-.403.858-.816 1.28-1.23z"],"chrome":["4285F4","M12 0C8.21 0 4.831 1.757 2.632 4.501l3.953 6.848A5.454 5.454 0 0 1 12 6.545h10.691A12 12 0 0 0 12 0zM1.931 5.47A11.943 11.943 0 0 0 0 12c0 6.012 4.42 10.991 10.189 11.864l3.953-6.847a5.45 5.45 0 0 1-6.865-2.29zm13.342 2.166a5.446 5.446 0 0 1 1.45 7.09l.002.001h-.002l-5.344 9.257c.206.01.413.016.621.016 6.627 0 12-5.373 12-12 0-1.54-.29-3.011-.818-4.364zM12 16.364a4.364 4.364 0 1 1 0-8.728 4.364 4.364 0 0 1 0 8.728Z"],"firefox":["FF7139","M8.824 7.287c.008 0 .004 0 0 0zm-2.8-1.4c.006 0 .003 0 0 0zm16.754 2.161c-.505-1.215-1.53-2.528-2.333-2.943.654 1.283 1.033 2.57 1.177 3.53l.002.02c-1.314-3.278-3.544-4.6-5.366-7.477-.091-.147-.184-.292-.273-.446a3.545 3.545 0 01-.13-.24 2.118 2.118 0 01-.172-.46.03.03 0 00-.027-.03.038.038 0 00-.021 0l-.006.001a.037.037 0 00-.01.005L15.624 0c-2.585 1.515-3.657 4.168-3.932 5.856a6.197 6.197 0 00-2.305.587.297.297 0 00-.147.37c.057.162.24.24.396.17a5.622 5.622 0 012.008-.523l.067-.005a5.847 5.847 0 011.957.222l.095.03a5.816 5.816 0 01.616.228c.08.036.16.073.238.112l.107.055a5.835 5.835 0 01.368.211 5.953 5.953 0 012.034 2.104c-.62-.437-1.733-.868-2.803-.681 4.183 2.09 3.06 9.292-2.737 9.02a5.164 5.164 0 01-1.513-.292 4.42 4.42 0 01-.538-.232c-1.42-.735-2.593-2.121-2.74-3.806 0 0 .537-2 3.845-2 .357 0 1.38-.998 1.398-1.287-.005-.095-2.029-.9-2.817-1.677-.422-.416-.622-.616-.8-.767a3.47 3.47 0 00-.301-.227 5.388 5.388 0 01-.032-2.842c-1.195.544-2.124 1.403-2.8 2.163h-.006c-.46-.584-.428-2.51-.402-2.913-.006-.025-.343.176-.389.206-.406.29-.787.616-1.136.974-.397.403-.76.839-1.085 1.303a9.816 9.816 0 00-1.562 3.52c-.003.013-.11.487-.19 1.073-.013.09-.026.181-.037.272a7.8 7.8 0 00-.069.667l-.002.034-.023.387-.001.06C.386 18.795 5.593 24 12.016 24c5.752 0 10.527-4.176 11.463-9.661.02-.149.035-.298.052-.448.232-1.994-.025-4.09-.753-5.844z"],"dasar":["4EAA25","M21.038,4.9l-7.577-4.498C13.009,0.134,12.505,0,12,0c-0.505,0-1.009,0.134-1.462,0.403L2.961,4.9 C2.057,5.437,1.5,6.429,1.5,7.503v8.995c0,1.073,0.557,2.066,1.462,2.603l7.577,4.497C10.991,23.866,11.495,24,12,24 c0.505,0,1.009-0.134,1.461-0.402l7.577-4.497c0.904-0.537,1.462-1.529,1.462-2.603V7.503C22.5,6.429,21.943,5.437,21.038,4.9z M15.17,18.946l0.013,0.646c0.001,0.078-0.05,0.167-0.111,0.198l-0.383,0.22c-0.061,0.031-0.111-0.007-0.112-0.085L14.57,19.29 c-0.328,0.136-0.66,0.169-0.872,0.084c-0.04-0.016-0.057-0.075-0.041-0.142l0.139-0.584c0.011-0.046,0.036-0.092,0.069-0.121 c0.012-0.011,0.024-0.02,0.036-0.026c0.022-0.011,0.043-0.014,0.062-0.006c0.229,0.077,0.521,0.041,0.802-0.101 c0.357-0.181,0.596-0.545,0.592-0.907c-0.003-0.328-0.181-0.465-0.613-0.468c-0.55,0.001-1.064-0.107-1.072-0.917 c-0.007-0.667,0.34-1.361,0.889-1.8l-0.007-0.652c-0.001-0.08,0.048-0.168,0.111-0.2l0.37-0.236 c0.061-0.031,0.111,0.007,0.112,0.087l0.006,0.653c0.273-0.109,0.511-0.138,0.726-0.088c0.047,0.012,0.067,0.076,0.048,0.151 l-0.144,0.578c-0.011,0.044-0.036,0.088-0.065,0.116c-0.012,0.012-0.025,0.021-0.038,0.028c-0.019,0.01-0.038,0.013-0.057,0.009 c-0.098-0.022-0.332-0.073-0.699,0.113c-0.385,0.195-0.52,0.53-0.517,0.778c0.003,0.297,0.155,0.387,0.681,0.396 c0.7,0.012,1.003,0.318,1.01,1.023C16.105,17.747,15.736,18.491,15.17,18.946z M19.143,17.859c0,0.06-0.008,0.116-0.058,0.145 l-1.916,1.164c-0.05,0.029-0.09,0.004-0.09-0.056v-0.494c0-0.06,0.037-0.093,0.087-0.122l1.887-1.129 c0.05-0.029,0.09-0.004,0.09,0.056V17.859z M20.459,6.797l-7.168,4.427c-0.894,0.523-1.553,1.109-1.553,2.187v8.833 c0,0.645,0.26,1.063,0.66,1.184c-0.131,0.023-0.264,0.039-0.398,0.039c-0.42,0-0.833-0.114-1.197-0.33L3.226,18.64 c-0.741-0.44-1.201-1.261-1.201-2.142V7.503c0-0.881,0.46-1.702,1.201-2.142l7.577-4.498c0.363-0.216,0.777-0.33,1.197-0.33 c0.419,0,0.833,0.114,1.197,0.33l7.577,4.498c0.624,0.371,1.046,1.013,1.164,1.732C21.686,6.557,21.12,6.411,20.459,6.797z"],"duckdb":["FFF000","M12 0C5.363 0 0 5.363 0 12s5.363 12 12 12 12-5.363 12-12S18.637 0 12 0zM9.502 7.03a4.974 4.974 0 0 1 4.97 4.97 4.974 4.974 0 0 1-4.97 4.97A4.974 4.974 0 0 1 4.532 12a4.974 4.974 0 0 1 4.97-4.97zm6.563 3.183h2.351c.98 0 1.787.782 1.787 1.762s-.807 1.789-1.787 1.789h-2.351v-3.551z"],"uv":["DE5FE9","m0 .1058.0504 11.9496.0403 9.5597c.0055 1.3199 1.08 2.3854 2.4 2.3798l9.5596-.0403 5.9749-.0252.6075-.0026c1.316-.0056 2.3799-1.0963 2.3799-2.4123h1.0946v2.3894L24 23.9042 23.8992.005 12.9056.0513l.0463 9.5245v5.9637h-1.9583L11.04 9.584 10.9936.0594Z"],"pydata":["150458","M16.922 0h2.623v18.104h-2.623zm-4.126 12.94h2.623v2.57h-2.623zm0-7.037h2.623v5.446h-2.623zm0 11.197h2.623v5.446h-2.623zM4.456 5.896h2.622V24H4.455zm4.213 2.559h2.623v2.57H8.67zm0 4.151h2.623v5.447H8.67zm0-11.187h2.623v5.446H8.67Z"],"libreoffice":["18A303","M16.365 0a.597.597 0 00-.555.352.582.582 0 00.128.635l4.985 4.996a.605.605 0 00.635.133.59.59 0 00.363-.53V.577A.605.605 0 0021.335 0zM2.661 0a.59.59 0 00-.582.59v22.82a.59.59 0 00.582.59h18.67a.59.59 0 00.59-.59V8.716a.59.59 0 00-.17-.42L13.674.182a.59.59 0 00-.42-.181zm.59 1.184h9.754l7.733 7.77v13.863H3.251z"],"pandoc":["4093DA","M4.259 0a.95.95 0 0 0-.925.837.74.74 0 0 0 .75.837h1.953L3.778 23.163a.74.74 0 0 0 .75.837.95.95 0 0 0 .924-.837l2.26-21.489h2.51Q9.095 12.419 7.964 23.163a.74.74 0 0 0 .75.837.95.95 0 0 0 .925-.837l.997-9.489h8.372a.95.95 0 0 0 .925-.837l.733-6.977a.76.76 0 0 0-.182-.591L15.988.245A.75.75 0 0 0 15.422 0Zm7.638 1.674H14.9l.06.068-.403 3.84a.494.494 0 0 0 .5.558h3.84l.06.067-.61 5.793h-7.534z"],"rclone":["3F79AD","M11.842.6258C9.3647.6813 6.9754 1.9906 5.646 4.2933c-.7593 1.3144-1.0647 2.7662-.966 4.1745a7.99 7.99 0 0 1 2.6568-.4541l1.4705-.0013c-.0093-.5594.1245-1.1284.4245-1.6482.8827-1.5284 2.837-2.0522 4.3654-1.1695 1.5284.8824 2.0519 2.8366 1.1695 4.365l-1.4782 2.5647 1.1955 2.0714 2.3914-.0004 1.4775-2.5655c2.0262-3.5088.8239-7.9959-2.6853-10.0217C14.4614.9118 13.1396.5967 11.842.6258m-1.5451 8.073-2.9605.0029C3.2844 8.7017 0 11.9867 0 16.0383c0 4.052 3.2844 7.3367 7.3364 7.3367 1.5174 0 2.9267-.4609 4.0967-1.2497a8 8 0 0 1-1.72-2.0748l-.7368-1.273c-.4799.288-1.0392.4565-1.6395.4565-1.765 0-3.1958-1.4307-3.1958-3.1958 0-1.7647 1.4307-3.1954 3.1958-3.1954l2.96-.0022 1.1962-2.0708zm9.587.7475a7.99 7.99 0 0 1-.935 2.5278l-.7344 1.2745c.4892.2717.915.6719 1.2153 1.192.8823 1.528.3585 3.4826-1.1699 4.365-1.528.8823-3.4828.3588-4.3651-1.1696l-1.482-2.5628h-2.3915L8.8256 17.144l1.483 2.5626c2.0262 3.5091 6.513 4.7112 10.022 2.685 3.5089-2.0257 4.7112-6.5125 2.6853-10.0216-.7588-1.3144-1.863-2.3052-3.132-2.9237"],"gh":["181717","M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"],"claude":["D97757","m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"],"gemini":["8E75B2","M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"],"openrouter":["94A3B8","M16.778 1.844v1.919q-.569-.026-1.138-.032-.708-.008-1.415.037c-1.93.126-4.023.728-6.149 2.237-2.911 2.066-2.731 1.95-4.14 2.75-.396.223-1.342.574-2.185.798-.841.225-1.753.333-1.751.333v4.229s.768.108 1.61.333c.842.224 1.789.575 2.185.799 1.41.798 1.228.683 4.14 2.75 2.126 1.509 4.22 2.11 6.148 2.236.88.058 1.716.041 2.555.005v1.918l7.222-4.168-7.222-4.17v2.176c-.86.038-1.611.065-2.278.021-1.364-.09-2.417-.357-3.979-1.465-2.244-1.593-2.866-2.027-3.68-2.508.889-.518 1.449-.906 3.822-2.59 1.56-1.109 2.614-1.377 3.978-1.466.667-.044 1.418-.017 2.278.02v2.176L24 6.014Z"],"deepseek":["5786FE","M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"],"figma":["F24E1E","M15.852 8.981h-4.588V0h4.588c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.491-4.49 4.491zM12.735 7.51h3.117c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-3.117V7.51zm0 1.471H8.148c-2.476 0-4.49-2.014-4.49-4.49S5.672 0 8.148 0h4.588v8.981zm-4.587-7.51c-1.665 0-3.019 1.355-3.019 3.019s1.354 3.02 3.019 3.02h3.117V1.471H8.148zm4.587 15.019H8.148c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h4.588v8.98zM8.148 8.981c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h3.117V8.981H8.148zM8.172 24c-2.489 0-4.515-2.014-4.515-4.49s2.014-4.49 4.49-4.49h4.588v4.441c0 2.503-2.047 4.539-4.563 4.539zm-.024-7.51a3.023 3.023 0 0 0-3.019 3.019c0 1.665 1.365 3.019 3.044 3.019 1.705 0 3.093-1.376 3.093-3.068v-2.97H8.148zm7.704 0h-.098c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h.098c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.49-4.49 4.49zm-.097-7.509c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h.098c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-.098z"],"notion":["000000","M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z"],"googlesheets":["34A853","M11.318 12.545H7.91v-1.909h3.41v1.91zM14.728 0v6h6l-6-6zm1.363 10.636h-3.41v1.91h3.41v-1.91zm0 3.273h-3.41v1.91h3.41v-1.91zM20.727 6.5v15.864c0 .904-.732 1.636-1.636 1.636H4.909a1.636 1.636 0 0 1-1.636-1.636V1.636C3.273.732 4.005 0 4.909 0h9.318v6.5h6.5zm-3.273 2.773H6.545v7.909h10.91v-7.91zm-6.136 4.636H7.91v1.91h3.41v-1.91z"],"airtable":["18BFFF","M11.992 1.966c-.434 0-.87.086-1.28.257L1.779 5.917c-.503.208-.49.908.012 1.116l8.982 3.558a3.266 3.266 0 0 0 2.454 0l8.982-3.558c.503-.196.503-.908.012-1.116l-8.957-3.694a3.255 3.255 0 0 0-1.272-.257zM23.4 8.056a.589.589 0 0 0-.222.045l-10.012 3.877a.612.612 0 0 0-.38.564v8.896a.6.6 0 0 0 .821.552L23.62 18.1a.583.583 0 0 0 .38-.551V8.653a.6.6 0 0 0-.6-.596zM.676 8.095a.644.644 0 0 0-.48.19C.086 8.396 0 8.53 0 8.69v8.355c0 .442.515.737.908.54l6.27-3.006.307-.147 2.969-1.436c.466-.22.43-.908-.061-1.092L.883 8.138a.57.57 0 0 0-.207-.044z"],"brave":["FB542B","M15.68 0l2.096 2.38s1.84-.512 2.709.358c.868.87 1.584 1.638 1.584 1.638l-.562 1.381.715 2.047s-2.104 7.98-2.35 8.955c-.486 1.919-.818 2.66-2.198 3.633-1.38.972-3.884 2.66-4.293 2.916-.409.256-.92.692-1.38.692-.46 0-.97-.436-1.38-.692a185.796 185.796 0 01-4.293-2.916c-1.38-.973-1.712-1.714-2.197-3.633-.247-.975-2.351-8.955-2.351-8.955l.715-2.047-.562-1.381s.716-.768 1.585-1.638c.868-.87 2.708-.358 2.708-.358L8.321 0h7.36zm-3.679 14.936c-.14 0-1.038.317-1.758.69-.72.373-1.242.637-1.409.742-.167.104-.065.301.087.409.152.107 2.194 1.69 2.393 1.866.198.175.489.464.687.464.198 0 .49-.29.688-.464.198-.175 2.24-1.759 2.392-1.866.152-.108.254-.305.087-.41-.167-.104-.689-.368-1.41-.741-.72-.373-1.617-.69-1.757-.69zm0-11.278s-.409.001-1.022.206-1.278.46-1.584.46c-.307 0-2.581-.434-2.581-.434S4.119 7.152 4.119 7.849c0 .697.339.881.68 1.243l2.02 2.149c.192.203.59.511.356 1.066-.235.555-.58 1.26-.196 1.977.384.716 1.042 1.194 1.464 1.115.421-.08 1.412-.598 1.776-.834.364-.237 1.518-1.19 1.518-1.554 0-.365-1.193-1.02-1.413-1.168-.22-.15-1.226-.725-1.247-.95-.02-.227-.012-.293.284-.851.297-.559.831-1.304.742-1.8-.089-.495-.95-.753-1.565-.986-.615-.232-1.799-.671-1.947-.74-.148-.068-.11-.133.339-.175.448-.043 1.719-.212 2.292-.052.573.16 1.552.403 1.632.532.079.13.149.134.067.579-.081.445-.5 2.581-.541 2.96-.04.38-.12.63.288.724.409.094 1.097.256 1.333.256s.924-.162 1.333-.256c.408-.093.329-.344.288-.723-.04-.38-.46-2.516-.541-2.961-.082-.445-.012-.45.067-.579.08-.129 1.059-.372 1.632-.532.573-.16 1.845.009 2.292.052.449.042.487.107.339.175-.148.069-1.332.508-1.947.74-.615.233-1.476.49-1.565.986-.09.496.445 1.241.742 1.8.297.558.304.624.284.85-.02.226-1.026.802-1.247.95-.22.15-1.413.804-1.413 1.169 0 .364 1.154 1.317 1.518 1.554.364.236 1.355.755 1.776.834.422.079 1.08-.4 1.464-1.115.384-.716.039-1.422-.195-1.977-.235-.555.163-.863.355-1.066l2.02-2.149c.341-.362.68-.546.68-1.243 0-.697-2.695-3.96-2.695-3.96s-2.274.436-2.58.436c-.307 0-.972-.256-1.585-.461-.613-.205-1.022-.206-1.022-.206z"],"perplexity":["1FB8CD","M22.3977 7.0896h-2.3106V.0676l-7.5094 6.3542V.1577h-1.1554v6.1966L4.4904 0v7.0896H1.6023v10.3976h2.8882V24l6.932-6.3591v6.2005h1.1554v-6.0469l6.9318 6.1807v-6.4879h2.8882V7.0896zm-3.4657-4.531v4.531h-5.355l5.355-4.531zm-13.2862.0676 4.8691 4.4634H5.6458V2.6262zM2.7576 16.332V8.245h7.8476l-6.1149 6.1147v1.9723H2.7576zm2.8882 5.0404v-3.8852h.0001v-2.6488l5.7763-5.7764v7.0111l-5.7764 5.2993zm12.7086.0248-5.7766-5.1509V9.0618l5.7766 5.7766v6.5588zm2.8882-5.0652h-1.733v-1.9723L13.3948 8.245h7.8478v8.087z"],"supabase":["3FCF8E","M11.9 1.036c-.015-.986-1.26-1.41-1.874-.637L.764 12.05C-.33 13.427.65 15.455 2.409 15.455h9.579l.113 7.51c.014.985 1.259 1.408 1.873.636l9.262-11.653c1.093-1.375.113-3.403-1.645-3.403h-9.642z"],"googledrive":["4285F4","M12.01 1.485c-2.082 0-3.754.02-3.743.047.01.02 1.708 3.001 3.774 6.62l3.76 6.574h3.76c2.081 0 3.753-.02 3.742-.047-.005-.02-1.708-3.001-3.775-6.62l-3.76-6.574zm-4.76 1.73a789.828 789.861 0 0 0-3.63 6.319L0 15.868l1.89 3.298 1.885 3.297 3.62-6.335 3.618-6.33-1.88-3.287C8.1 4.704 7.255 3.22 7.25 3.214zm2.259 12.653-.203.348c-.114.198-.96 1.672-1.88 3.287a423.93 423.948 0 0 1-1.698 2.97c-.01.026 3.24.042 7.222.042h7.244l1.796-3.157c.992-1.734 1.85-3.23 1.906-3.323l.104-.167h-7.249z"],"github":["181717","M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"]};
+/* ---------- Logo ---------- */
+// Alat tanpa logo di Simple Icons: ikon huruf dengan warna tetap.
+var MONO={openclaw:['OC','#e5483b'],hermes:['H','#ffe6cb'],ytdlp:['yt','#e62117'],whisper:['W','#10a37f'],magick:['IM','#5c2d91'],
+  fonts:['Aa','#ffe6cb'],mediainfo:['i','#336699'],sox:['SoX','#8a5a00'],miller:['mlr','#2b5b84'],csvkit:['csv','#475569'],
+  poppler:['PDF','#c62828'],tesseract:['OCR','#1e6fb8']};
+function luma(hex){var n=parseInt(hex,16);return (0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255))/255}
+function escx(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function hueOf(s){var x=0;for(var i=0;i<s.length;i++)x=(x*31+s.charCodeAt(i))>>>0;return 'hsl('+(x%360)+',45%,38%)'}
+function logo(id,name){
+  var ic=ICONS[id],bg,fg,inner,el=h('span','logo');
+  if(ic){bg='#'+ic[0];fg=luma(ic[0])>0.6?'#111':'#fff';
+    inner='<g transform="translate(10 10) scale(1.1667)"><path fill="'+fg+'" d="'+ic[1]+'"/></g>'}
+  else{
+    var m=MONO[id]||[String(name||'?').replace(/[^A-Za-z0-9]/g,'').slice(0,2)||'?',null],t=m[0];
+    bg=m[1]||hueOf(String(name||id));fg=m[1]&&luma(m[1].slice(1))>0.6?'#111':'#fff';
+    inner='<text x="24" y="'+(t.length>2?29:31)+'" text-anchor="middle" font-family="Segoe UI,system-ui,sans-serif" font-weight="800" font-size="'
+      +(t.length>2?13:17)+'" fill="'+fg+'">'+escx(t)+'</text>';
+  }
+  el.innerHTML='<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="2" y="2" width="44" height="44" rx="11" fill="'+bg+'" stroke="rgba(255,230,203,.18)"/>'+inner+'</svg>';
+  return el;
+}
+/* Ubin: logo, nama di bawah, titik status di pojok, keterangan muncul saat kursor di atasnya. */
+function tile(o){
+  var b=h('button','tile');b.type='button';b.setAttribute('aria-pressed','false');
+  b.appendChild(logo(o.id,o.name));b.appendChild(h('span','nm',o.name));
+  if(o.sub)b.appendChild(h('span','ver',o.sub));
+  if(o.st){var s=h('span','st '+o.st);b.appendChild(s)}
+  if(o.badge)b.appendChild(h('span','pill bdg '+o.badge[1],o.badge[0]));
+  var tp=h('span','ttip');tp.appendChild(h('b',null,o.title||o.name));
+  if(o.desc)tp.appendChild(document.createTextNode(o.desc));
+  (o.meta||[]).forEach(function(x){if(x)tp.appendChild(h('span','m',x))});
+  b.appendChild(tp);
+  b.setAttribute('aria-label',o.name+(o.stLabel?', '+o.stLabel:''));
+  return b;
+}
+
 var pasangTimer=null;
 var SKILL_IDEAS=['pdf','browser','github','web search','excel','image','youtube','notion'];
+var ST_LABEL={on:'Terpasang',upd:'Ada versi baru',lock:'Sebagian',off:'Belum terpasang',bad:'Belum bisa dipasang',run:'Sedang dipasang'};
 function pasangView(){
   var box=$('vPasang');box.textContent='';
-  box.appendChild(h('p','note','Pasang alat yang dibutuhkan server dan agent, serta skill tambahan untuk agent. Dari sini hanya resep tetap yang bisa dijalankan, satu pemasangan dalam satu waktu.'));
-  var jobBox=h('div'),toolsOut=h('div'),skBox=h('div');
-  box.appendChild(h('h2',null,'Pemasangan terakhir'));box.appendChild(jobBox);
-  box.appendChild(h('h2',null,'Alat server'));box.appendChild(toolsOut);
+  box.appendChild(h('p','note','Pasang alat yang dibutuhkan server dan agent, serta skill tambahan untuk agent. Dari sini hanya resep tetap yang bisa dijalankan, satu pemasangan dalam satu waktu. Arahkan kursor ke kotak untuk melihat keterangannya, klik untuk memasang.'));
+  var th=h('h2',null,'Alat server '),cnt=h('span','muted');cnt.style.cssText='font:500 11px var(--mono);letter-spacing:.06em;text-transform:none';th.appendChild(cnt);
+  var liveHome=h('div'),toolsOut=h('div'),skBox=h('div'),histBox=h('div');
+  box.appendChild(th);box.appendChild(liveHome);box.appendChild(toolsOut);
   box.appendChild(h('h2',null,'Skill agent'));box.appendChild(skBox);
+  box.appendChild(h('h2',null,'Riwayat pemasangan'));box.appendChild(histBox);
   toolsOut.appendChild(h('p','note','Memeriksa alat yang terpasang…'));
-  var state=null,running=false,btns=[],skDrawn=false;
+  var state=null,running=false,cur=null,seen=false,btns=[],skDrawn=false;
+  var openTool=null;              // id alat yang bilah aksinya terbuka
+  var acts=[];                    // wadah bilah aksi (satu per baris ubin)
+  var live=h('div','panel');      // pemasangan yang sedang/baru berjalan, ditaruh di bilah aksi alatnya
   function busy(){btns.forEach(function(b){b.disabled=running||b._off})}
   function addBtn(b,off){b._off=!!off;btns.push(b);b.disabled=running||b._off;return b}
-  var ST={running:['Berjalan','lock'],ok:['Selesai','on'],failed:['Gagal','bad'],stopped:['Terhenti','bad']};
-  function drawJob(j){
-    running=!!j&&j.state==='running';busy();
-    jobBox.textContent='';
-    if(!j){jobBox.appendChild(h('p','note','Belum ada pemasangan dari dashboard.'));return}
-    var p=h('div','panel'),top=h('div','bar'),st=ST[j.state]||[j.state,'off'];
-    top.style.marginTop='0';top.appendChild(h('strong',null,j.label));top.appendChild(h('span','pill '+st[1],st[0]));
-    top.appendChild(h('span','note','Mulai '+dateStr(j.started)+(j.ended?' · selesai '+clock(j.ended):'')));p.appendChild(top);
-    var lg=h('pre','cmd',j.log.length?j.log.join('\n'):'Menunggu keluaran…');lg.style.maxHeight='360px';lg.style.marginTop='12px';p.appendChild(lg);
-    if(j.state==='stopped')p.appendChild(h('p','msg err','Pemasangan berhenti tanpa hasil (misalnya layanan dimatikan atau melewati batas 1 jam). Lihat log di atas.'));
-    if(j.state==='ok'&&j.kind==='tool'&&state){
-      var t=state.tools.filter(function(x){return x.id===j.tool})[0];
-      if(t&&t.next.length)nextSteps(p,t);
-    }
-    if(j.state==='ok'&&j.kind==='skill')p.appendChild(h('p','note','Skill dipakai mulai percakapan berikutnya. Nyala/matinya diatur di halaman Skills & kanal.'));
-    jobBox.appendChild(p);lg.scrollTop=lg.scrollHeight;
+  var JST={running:['Berjalan','lock'],ok:['Selesai','on'],failed:['Gagal','bad'],stopped:['Terhenti','bad']};
+  function jobHead(j){
+    var top=h('div','bar'),st=JST[j.state]||[j.state,'off'];top.style.marginTop='0';
+    top.appendChild(h('strong',null,j.label));top.appendChild(h('span','pill '+st[1],st[0]));
+    top.appendChild(h('span','note','Mulai '+dateStr(j.started)+(j.ended?' · selesai '+clock(j.ended):'')));return top;
   }
+  function jobTool(j){return j&&(j.kind==='tool'||j.kind==='update')&&state?state.tools.filter(function(x){return x.id===j.tool})[0]:null}
   function nextSteps(p,t){
-    p.appendChild(h('div','hint','Penyiapan awal '+t.name+' (sekali saja, di terminal server; memasukkan login dan kunci di sana, bukan di sini):'));
+    p.appendChild(h('div','hint','Penyiapan awal '+t.name+' (sekali saja, di terminal server; login dan kunci dimasukkan di sana, bukan di sini):'));
     p.appendChild(h('pre','cmd',t.next.join('\n')));
+  }
+  function drawLive(){
+    live.textContent='';
+    if(!cur)return;
+    live.appendChild(jobHead(cur));
+    var lg=h('pre','cmd',cur.log.length?cur.log.join('\n'):'Menunggu keluaran…');lg.style.maxHeight='320px';lg.style.marginTop='12px';live.appendChild(lg);
+    if(cur.state==='stopped')live.appendChild(h('p','msg err','Pemasangan berhenti tanpa hasil (misalnya layanan dimatikan atau melewati batas 1 jam). Lihat log di atas.'));
+    var t=jobTool(cur);if(cur.state==='ok'&&t&&t.next.length)nextSteps(live,t);
+    if(cur.state==='ok'&&cur.kind==='skill')live.appendChild(h('p','note','Skill dipakai mulai percakapan berikutnya. Nyala/matinya diatur di halaman Skills & kanal.'));
+    lg.scrollTop=lg.scrollHeight;
+  }
+  // Taruh panel pemasangan di bilah aksi alat yang sedang dipasang bila terbuka, selain itu di atas daftar alat.
+  function placeLive(){
+    if(!cur||!(running||seen)){if(live.parentNode)live.parentNode.removeChild(live);return}
+    var home=liveHome;
+    acts.forEach(function(a){if(a._for&&(a._for===('tool:'+cur.tool)||a._for===('skill:'+cur.ref)))home=a});
+    if(live.parentNode!==home)home.appendChild(live);
+  }
+  function closeActs(){
+    acts.forEach(function(a){a.textContent='';a._for=null});
+    Array.prototype.forEach.call(box.querySelectorAll('.tile[aria-pressed="true"]'),function(x){x.setAttribute('aria-pressed','false')});
+  }
+  function toggle(b,act,key,fill){
+    var on=b.getAttribute('aria-pressed')==='true';
+    closeActs();openTool=null;
+    if(!on){b.setAttribute('aria-pressed','true');act._for=key;if(key.indexOf('tool:')===0)openTool=key.slice(5);fill(act)}
+    placeLive();
+  }
+  function toolSt(t){
+    if(running&&cur&&cur.tool===t.id)return 'run';
+    if(t.installed)return t.outdated?'upd':'on';
+    if(t.lacking.length)return 'lock';
+    return !t.available||t.missing.length?'bad':'off';
+  }
+  function toolAct(act,t){
+    var a=h('div','act'),hd=h('div','hd'),st=toolSt(t);
+    hd.appendChild(h('strong',null,t.name));hd.appendChild(h('span','pill '+({on:'on',upd:'lock',lock:'lock',off:'off',bad:'bad',run:'lock'}[st]),ST_LABEL[st]));
+    if(t.version)hd.appendChild(h('span','note',t.version));
+    a.appendChild(hd);a.appendChild(h('p','note',t.desc));
+    if(t.lacking.length)a.appendChild(h('p','note','Kurang: '+t.lacking.join(', ')+'.'));
+    if(!t.installed){
+      var lbl=t.lacking.length?'Lengkapi':'Pasang',bar=h('div','bar'),b=h('button','btn',lbl),m=h('span','msg');
+      var why=!t.available?'Tidak tersedia untuk arsitektur server ini.':t.missing.length?'Pasang dulu: '+t.missing.join(', ')+'.':'';
+      addBtn(b,!!why);bar.appendChild(b);bar.appendChild(m);if(why)bar.appendChild(h('span','note',why));
+      confirm2(b,lbl,'Memasang '+t.name+' sebagai root di server. Bisa makan waktu beberapa menit.',m,function(){start({kind:'tool',tool:t.id},b,m)});
+      a.appendChild(bar);
+    }else{
+      if(t.can_update){
+        var ub=h('div','bar'),u=h('button',t.outdated?'btn':'btn sec','Perbarui'),um=h('span','msg');
+        addBtn(u,false);ub.appendChild(u);ub.appendChild(um);
+        ub.appendChild(h('span','note',!t.checks_latest?'Memperbarui ke versi terbaru.':t.outdated?'Versi baru tersedia: '+t.latest+'.':t.latest?'Sudah versi terbaru ('+t.latest+').':'Memeriksa versi terbaru…'));
+        confirm2(u,'Perbarui',t.id==='openclaw'?'Memperbarui OpenClaw ke versi terbaru. Gateway dinyalakan ulang, jadi agent berhenti menjawab beberapa menit.':'Memperbarui '+t.name+' sebagai root di server.',um,function(){start({kind:'update',tool:t.id},u,um)});
+        a.appendChild(ub);
+      }
+      if(t.next.length){var d=h('details'),sm=h('summary',null,'Penyiapan awal di terminal');d.appendChild(sm);d.appendChild(h('pre','cmd',t.next.join('\n')));a.appendChild(d)}
+    }
+    act.appendChild(a);
+  }
+  function drawTools(){
+    toolsOut.textContent='';btns=btns.filter(function(b){return b.isConnected});
+    acts=acts.filter(function(a){return !toolsOut.contains(a)&&a.isConnected});
+    var n=state.tools.filter(function(t){return t.installed}).length;cnt.textContent=n+' dari '+state.tools.length+' terpasang';
+    state.groups.forEach(function(g){
+      var ts=state.tools.filter(function(t){return t.group===g[0]});if(!ts.length)return;
+      toolsOut.appendChild(h('div','gh',g[1]));
+      var grid=h('div','tiles'),act=h('div');toolsOut.appendChild(grid);toolsOut.appendChild(act);acts.push(act);
+      ts.forEach(function(t){
+        var st=toolSt(t);
+        var b=tile({id:t.id,name:t.name,st:st,stLabel:ST_LABEL[st],sub:t.installed?shortVer(t.version):'',title:t.name+' · '+ST_LABEL[st],desc:t.desc,
+          meta:[t.lacking.length?'kurang: '+t.lacking.join(', '):'',t.outdated?'versi baru: '+t.latest:'',
+                !t.available?'tidak tersedia untuk server ini':t.missing.length&&!t.installed?'pasang dulu: '+t.missing.join(', '):'',
+                'Klik untuk '+(st==='on'?(t.next.length?'melihat penyiapan':'melihat rincian'):st==='upd'?'memperbarui':st==='bad'?'melihat alasannya':st==='lock'?'melengkapi':st==='run'?'melihat log':'memasang')]});
+        b.onclick=function(){toggle(b,act,'tool:'+t.id,function(x){toolAct(x,t)})};
+        grid.appendChild(b);
+        if(openTool===t.id){b.setAttribute('aria-pressed','true');act._for='tool:'+t.id;toolAct(act,t)}
+      });
+    });
+    var lgd=h('div','legend');
+    [['on','Terpasang'],['upd','Ada versi baru'],['lock','Sebagian'],['off','Belum'],['bad','Belum bisa dipasang']].forEach(function(x){var s=h('span');s.appendChild(h('span','st '+x[0]));s.appendChild(document.createTextNode(x[1]));lgd.appendChild(s)});
+    toolsOut.appendChild(lgd);
+    toolsOut.appendChild(h('p','note','OpenClaw, yt-dlp, DuckDB, uv, rclone, dan paket data Python bisa diperbarui dari sini. Alat lain dari paket Ubuntu diperbarui lewat sudo apt upgrade. Alat yang butuh login (rclone, GitHub CLI) disiapkan di terminal, jadi kata sandinya tidak lewat dashboard.'));
+    placeLive();
+  }
+  function shortVer(v){var m=String(v||'').match(/\d+(?:\.\d+)+/);return m?m[0]:String(v||'').slice(0,14)}
+  function drawHist(){
+    histBox.textContent='';
+    var p=h('div','panel');histBox.appendChild(p);
+    var j=state&&state.job;
+    if(!j){p.appendChild(h('p','note','Belum ada pemasangan dari dashboard.'));return}
+    if(j.state==='running'){p.appendChild(h('p','note','Sedang berjalan: '+j.label+'. Lognya tampil di atas, di bilah aksi alat atau skill yang dipasang.'))}
+    else{
+      p.appendChild(jobHead(j));
+      var d=h('details'),sm=h('summary',null,'Lihat log');d.appendChild(sm);d.appendChild(h('pre','cmd',j.log.length?j.log.join('\n'):'(log kosong)'));p.appendChild(d);
+      var t=jobTool(j);if(j.state==='ok'&&t&&t.next.length)nextSteps(p,t);
+    }
+    var hs=state.history||[];
+    if(!hs.length)return;
+    var ul=h('ul','hist');
+    hs.forEach(function(x){
+      var li=h('li'),st=JST[x.state]||[x.state,'off'];li.appendChild(h('span','pill '+st[1],st[0]));li.appendChild(h('span',null,x.label));
+      li.appendChild(h('span','s',dateStr(x.started)));
+      var lb=h('button','linkbtn','log'),out=h('pre','cmd');out.hidden=true;out.style.flexBasis='100%';out.style.maxHeight='260px';
+      lb.onclick=function(){
+        if(!out.hidden){out.hidden=true;return}
+        out.hidden=false;out.textContent='Memuat…';
+        api('/api/install/job?id='+encodeURIComponent(x.id)).then(function(r){out.textContent=r.job.log.length?r.job.log.join('\n'):'(log kosong)'}).catch(function(e){out.textContent=emsg(e)});
+      };
+      li.appendChild(lb);li.appendChild(out);ul.appendChild(li);
+    });
+    p.appendChild(ul);
+  }
+  function setJob(j){
+    var was=running;cur=j;running=!!j&&j.state==='running';if(running)seen=true;busy();
+    drawLive();placeLive();
+    return was&&!running;
   }
   function poll(){
     clearTimeout(pasangTimer);
     api('/api/install/job').then(function(r){
-      if(!jobBox.isConnected)return;
-      var was=running;drawJob(r.job);
-      if(running)pasangTimer=setTimeout(poll,2000);else if(was)loadTools();
-    }).catch(function(e){if(jobBox.isConnected)pasangTimer=setTimeout(poll,5000)});
+      if(!box.isConnected)return;
+      var done=setJob(r.job);
+      if(running)pasangTimer=setTimeout(poll,2000);else if(done)loadTools();
+    }).catch(function(e){if(box.isConnected)pasangTimer=setTimeout(poll,5000)});
   }
   function start(body,btn,msg){
     btn.disabled=true;msg.className='msg';msg.textContent='Memulai…';
-    api('/api/install',body).then(function(r){msg.textContent='';drawJob(r.job);jobBox.scrollIntoView({behavior:'smooth',block:'start'});poll()})
+    api('/api/install',body).then(function(r){msg.textContent='';seen=true;setJob(r.job);if(state){state.job=r.job;drawHist()}
+      if(body.kind!=='skill')drawTools();live.scrollIntoView({behavior:'smooth',block:'nearest'});poll()})
     .catch(function(e){btn.disabled=running||btn._off;msg.className='msg err';msg.textContent=emsg(e)});
-  }
-  function drawTools(){
-    toolsOut.textContent='';btns=btns.filter(function(b){return b.isConnected});
-    var p=h('div','panel'),ul=h('ul','wl');p.appendChild(ul);toolsOut.appendChild(p);
-    state.tools.forEach(function(t){
-      var li=h('li'),top=h('div','bar');top.style.marginTop='0';
-      top.appendChild(h('strong',null,t.name));
-      var part=t.lacking.length>0;
-      top.appendChild(h('span','pill '+(t.installed?'on':part?'lock':t.available?'off':'bad'),t.installed?'Terpasang':part?'Sebagian':t.available?'Belum':'Tidak tersedia'));
-      if(t.version)top.appendChild(h('span','s',t.version));
-      if(part)top.appendChild(h('span','s','kurang: '+t.lacking.join(', ')));
-      li.appendChild(top);li.appendChild(h('div','s',t.desc));
-      if(!t.installed){
-        var lbl=part?'Lengkapi':'Pasang',bar=h('div','bar'),b=h('button','btn',lbl),m=h('span','msg');
-        var why=!t.available?'Tidak tersedia untuk arsitektur server ini.':t.missing.length?'Pasang dulu: '+t.missing.join(', ')+'.':'';
-        addBtn(b,!!why);bar.appendChild(b);bar.appendChild(m);if(why)bar.appendChild(h('span','note',why));
-        confirm2(b,lbl,'Memasang '+t.name+' sebagai root di server. Bisa makan waktu beberapa menit.',m,function(){start({kind:'tool',tool:t.id},b,m)});
-        li.appendChild(bar);
-      }else{
-        if(t.can_update){
-          var ub=h('div','bar'),u=h('button',t.outdated?'btn':'btn sec','Perbarui'),um=h('span','msg');
-          addBtn(u,false);ub.appendChild(u);ub.appendChild(um);
-          ub.appendChild(h('span','note',t.outdated?'Versi baru tersedia: '+t.latest+'.':t.latest?'Sudah versi terbaru ('+t.latest+').':'Memeriksa versi terbaru…'));
-          confirm2(u,'Perbarui','Memperbarui '+t.name+' ke versi terbaru. Gateway dinyalakan ulang, jadi agent berhenti menjawab beberapa menit.',um,function(){start({kind:'update',tool:t.id},u,um)});
-          li.appendChild(ub);
-        }
-        if(t.next.length){
-          var d=h('details'),sm=h('summary',null,'Penyiapan awal di terminal');d.appendChild(sm);d.appendChild(h('pre','cmd',t.next.join('\n')));li.appendChild(d);
-        }
-      }
-      ul.appendChild(li);
-    });
-    toolsOut.appendChild(h('p','note','OpenClaw bisa diperbarui dari sini (tombol Perbarui di OpenClaw Control gagal karena paketnya milik root). Alat lain diperbarui di terminal, misalnya sudo apt upgrade atau sudo -iu hermes hermes update.'));
   }
   function drawSkills(){
     skDrawn=true;skBox.textContent='';
@@ -1275,38 +1564,335 @@ function pasangView(){
       out.textContent='';out.appendChild(h('p','note','Mencari "'+w+'"… (bisa sampai satu menit)'));go.disabled=true;
       api('/api/skill/search?s='+sys.value+'&q='+encodeURIComponent(w)).then(function(r){
         go.disabled=false;out.textContent='';
+        acts=acts.filter(function(a){return a.isConnected});
         if(!r.results.length){out.appendChild(h('p','note','Tidak ada skill yang cocok.'));return}
-        var p=h('div','panel'),ul=h('ul','wl');p.appendChild(ul);out.appendChild(p);
+        out.appendChild(h('p','note',r.results.length+' skill cocok untuk "'+w+'". Arahkan kursor untuk keterangan, klik untuk memasang.'));
+        var grid=h('div','tiles'),act=h('div');out.appendChild(grid);out.appendChild(act);acts.push(act);
         var s0=sys.value,t0=tg.value;
         r.results.forEach(function(x){
-          var li=h('li'),top=h('div','bar');top.style.marginTop='0';top.appendChild(h('strong',null,x.name));
-          if(x.official)top.appendChild(h('span','pill on','Resmi'));
-          if(x.trust&&!x.official)top.appendChild(h('span','pill off',x.trust));
-          if(x.suspicious)top.appendChild(h('span','pill bad','Mencurigakan'));
-          var meta=[];if(x.by)meta.push('oleh '+x.by);if(x.downloads)meta.push(x.downloads.toLocaleString('id-ID')+' unduhan');
-          if(meta.length)top.appendChild(h('span','s',meta.join(' · ')));li.appendChild(top);
-          if(x.desc)li.appendChild(h('div','s',x.desc));
-          var bar=h('div','bar'),b=h('button','btn sec','Pasang'),m=h('span','msg');bar.appendChild(h('code','s',x.ref));
-          if(x.url){var a=h('a',null,'Lihat ↗');a.href=x.url;a.target='_blank';a.rel='noopener noreferrer';a.style.color='var(--ink)';bar.appendChild(a)}
           var why=!x.ok?'Nama skill ini tidak bisa dipasang dari dashboard.':!x.installable?'Registry menandai skill ini belum bisa dipasang.':x.suspicious?'Ditandai mencurigakan; tidak dipasang dari dashboard.':'';
-          addBtn(b,!!why);bar.appendChild(b);bar.appendChild(m);if(why)bar.appendChild(h('span','note',why));
-          confirm2(b,'Pasang','Skill '+x.ref+' akan bisa dipakai agent. Pastikan Anda memercayai pembuatnya.',m,function(){start({kind:'skill',system:s0,ref:x.ref,target:s0==='openclaw'?t0:null},b,m)});
-          li.appendChild(bar);ul.appendChild(li);
+          var b=tile({id:'skill:'+x.ref,name:x.name,sub:x.downloads?x.downloads.toLocaleString('id-ID')+' unduhan':(x.by||''),
+            badge:x.suspicious?['Curiga','bad']:x.official?['Resmi','on']:null,desc:x.desc||'',
+            meta:[x.by?'oleh '+x.by:'',x.trust&&!x.official?x.trust:'',why,why?'':'Klik untuk memasang']});
+          b.onclick=function(){toggle(b,act,'skill:'+x.ref,function(ac){
+            var a=h('div','act'),hd=h('div','hd');hd.appendChild(h('strong',null,x.name));
+            if(x.official)hd.appendChild(h('span','pill on','Resmi'));if(x.suspicious)hd.appendChild(h('span','pill bad','Mencurigakan'));
+            var meta=[];if(x.by)meta.push('oleh '+x.by);if(x.downloads)meta.push(x.downloads.toLocaleString('id-ID')+' unduhan');
+            if(meta.length)hd.appendChild(h('span','note',meta.join(' · ')));a.appendChild(hd);
+            if(x.desc)a.appendChild(h('p','note',x.desc));
+            var bar=h('div','bar'),bt=h('button','btn','Pasang'),m=h('span','msg');bar.appendChild(h('code','s',x.ref));
+            if(x.url){var l=h('a',null,'Lihat ↗');l.href=x.url;l.target='_blank';l.rel='noopener noreferrer';l.style.color='var(--ink)';bar.appendChild(l)}
+            addBtn(bt,!!why);bar.appendChild(bt);bar.appendChild(m);if(why)bar.appendChild(h('span','note',why));
+            confirm2(bt,'Pasang','Skill '+x.ref+' akan bisa dipakai agent. Pastikan Anda memercayai pembuatnya.',m,function(){start({kind:'skill',system:s0,ref:x.ref,target:s0==='openclaw'?t0:null},bt,m)});
+            a.appendChild(bar);ac.appendChild(a);
+          })};
+          grid.appendChild(b);
         });
       }).catch(function(e){go.disabled=false;loadErr(out,e)});
     }
   }
   function loadTools(){
     api('/api/install').then(function(d){
-      if(!toolsOut.isConnected)return;state=d;drawTools();drawJob(d.job);if(!skDrawn)drawSkills();if(running)poll();
+      if(!box.isConnected)return;state=d;setJob(d.job);drawTools();drawHist();if(!skDrawn)drawSkills();if(running)poll();
     }).catch(function(e){loadErr(toolsOut,e)});
   }
   loadTools();
 }
 
+/* ---------- Koneksi: penyedia model dan MCP ---------- */
+Object.assign(MONO,{openai:['AI','#10a37f'],nous:['N','#7c3aed'],custom:['{ }','#334155'],canva:['C','#7d2ae8'],capcut:['CC','#111111'],
+  higgsfield:['Hf','#c6ff3d'],playwright:['Pw','#2ead33'],fetch:['↓','#475569'],firecrawl:['Fc','#ff5f00'],context7:['C7','#0ea5e9'],
+  deepwiki:['DW','#0e7490'],gamma:['G','#6d28d9'],linear:['L','#5e6ad2'],sentry:['S','#362d59'],cloudflare:['CF','#f38020']});
+ICONS['brave-search']=ICONS.brave;
+var konTimer=null;
+function linkify(text){
+  var f=document.createDocumentFragment(),re=/https?:\/\/[^\s'"<>]+/g,last=0,m;
+  while((m=re.exec(text))){
+    if(m.index>last)f.appendChild(document.createTextNode(text.slice(last,m.index)));
+    var u=m[0].replace(/[).,;]+$/,''),a=h('a',null,u);a.href=u;a.target='_blank';a.rel='noopener noreferrer';a.style.color='var(--warn)';
+    f.appendChild(a);last=m.index+u.length;re.lastIndex=last;
+  }
+  if(last<text.length)f.appendChild(document.createTextNode(text.slice(last)));
+  return f;
+}
+function segBox(opts,cur,onch){
+  var s=h('div','seg');
+  opts.forEach(function(o){var b=h('button',null,o[1]);b.type='button';b.setAttribute('aria-pressed',String(o[0]===cur));b.disabled=!!o[2];if(o[2])b.title=o[2];
+    b.onclick=function(){Array.prototype.forEach.call(s.children,function(x){x.setAttribute('aria-pressed','false')});b.setAttribute('aria-pressed','true');onch(o[0])};s.appendChild(b)});
+  return s;
+}
+function fieldBox(label,hint,ctl){var f=h('div','field');var l=h('label',null,label);if(ctl&&ctl.id)l.htmlFor=ctl.id;f.appendChild(l);if(hint)f.appendChild(h('div','hint',hint));if(ctl)f.appendChild(ctl);return f}
+function sysChips(acc){var s=h('span','sysc');[['H','hermes','Hermes'],['O','openclaw','OpenClaw']].forEach(function(x){var b=h('b',acc[x[1]]?'on':null,x[0]);b.title=x[2]+(acc[x[1]]?': tersambung':': belum');s.appendChild(b)});return s}
+var kseq=0;function kid(){return 'k'+(++kseq)}
+
+/* Panel login: terminal perintah login resmi, kolom jawaban, dan kolom alamat localhost. */
+function loginPanel(box,lg,onDone){
+  box.textContent='';
+  var p=h('div','act'),hd=h('div','hd'),pill=h('span','pill lock','Berjalan');hd.appendChild(h('strong',null,lg.label));hd.appendChild(pill);p.appendChild(hd);
+  var ol=h('ol','steps');
+  ['Ikuti petunjuk di layar di bawah. Tautan bisa diklik dan terbuka di tab baru.',
+   'Kalau diminta kode, key, atau pilihan, ketik di kolom Jawaban lalu Kirim. Key tidak ditampilkan dan tidak dicatat.',
+   'Kalau setelah login browser berakhir di alamat http://localhost:… yang gagal dibuka, salin seluruh alamat di bilah browser lalu tempel di kolom Alamat dari browser.'].forEach(function(t){ol.appendChild(h('li',null,t))});
+  p.appendChild(ol);
+  var scr=h('pre','cmd term');p.appendChild(scr);
+  var ans=h('input');ans.type='text';ans.id=kid();ans.autocomplete='off';ans.spellcheck=false;
+  var r1=h('div','bar'),sb=h('button','btn','Kirim'),m1=h('span','msg');r1.appendChild(ans);r1.appendChild(sb);r1.appendChild(m1);
+  var f1=fieldBox('Jawaban',null,r1);ans.style.maxWidth='420px';p.appendChild(f1);
+  var cb=h('input');cb.type='url';cb.id=kid();cb.placeholder='http://localhost:1455/auth/callback?code=…';cb.style.maxWidth='520px';
+  var r2=h('div','bar'),cbb=h('button','btn sec','Teruskan'),m2=h('span','msg');r2.appendChild(cb);r2.appendChild(cbb);r2.appendChild(m2);
+  p.appendChild(fieldBox('Alamat dari browser (bila perlu)',null,r2));
+  var r3=h('div','bar'),cc=h('button','btn warn','Batalkan login');r3.appendChild(cc);p.appendChild(r3);
+  box.appendChild(p);
+  var sid=lg.id,timer=null,last='';
+  function draw(l){
+    if(l.out!==last){last=l.out;scr.textContent='';scr.appendChild(linkify(l.out||'Menunggu keluaran…'));scr.scrollTop=scr.scrollHeight}
+    ans.type=l.secret_prompt?'password':'text';ans.placeholder=l.secret_prompt?'tempel key di sini (tidak ditampilkan)':'ketik jawaban';
+    if(l.done){
+      clearTimeout(timer);pill.className='pill '+(l.rc===0?'on':'bad');pill.textContent=l.rc===0?'Selesai':'Gagal (kode '+l.rc+')';
+      [ans,sb,cb,cbb,cc].forEach(function(x){x.disabled=true});
+      if(onDone)onDone(l);
+    }
+  }
+  function poll(){
+    clearTimeout(timer);konTimer=timer=setTimeout(function(){
+      if(!p.isConnected)return;
+      api('/api/login?sid='+encodeURIComponent(sid)).then(function(r){draw(r.login);if(!r.login.done)poll()}).catch(function(){poll()});
+    },1500);
+  }
+  function send(){
+    if(ans.disabled)return;var v=ans.value;sb.disabled=true;m1.className='msg';m1.textContent='';
+    api('/api/login/input',{sid:sid,text:v}).then(function(r){ans.value='';draw(r.login)}).catch(function(e){m1.className='msg err';m1.textContent=emsg(e)}).then(function(){sb.disabled=false})}
+  sb.onclick=send;ans.onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();send()}};
+  cbb.onclick=function(){cbb.disabled=true;m2.className='msg';m2.textContent='Meneruskan…';
+    api('/api/login/callback',{sid:sid,url:cb.value}).then(function(r){cb.value='';m2.className='msg ok';m2.textContent='Diteruskan.';draw(r.login)})
+    .catch(function(e){m2.className='msg err';m2.textContent=emsg(e)}).then(function(){cbb.disabled=false})};
+  cc.onclick=function(){cc.disabled=true;api('/api/login/cancel',{sid:sid}).catch(function(){})};
+  draw(lg);if(!lg.done)poll();
+  ans.focus();
+}
+
+function konView(){
+  var box=$('vKoneksi');box.textContent='';
+  box.appendChild(h('p','note','Sambungkan penyedia model AI dan server MCP untuk agent, lewat perintah resmi Hermes (hermes auth, hermes mcp) dan OpenClaw (openclaw models auth, openclaw mcp). Arahkan kursor ke kotak untuk keterangan, klik untuk mengelola.'));
+  var mh=h('h2',null,'Model AI'),pOut=h('div'),mcpH=h('h2',null,'Server MCP'),mOut=h('div');
+  [mh,pOut,mcpH,mOut].forEach(function(x){box.appendChild(x)});
+  pOut.appendChild(h('p','note','Memeriksa login di Hermes dan OpenClaw… (pertama kali bisa sampai 40 detik)'));
+  var D=null,acts=[],openKey=null;
+  function closeActs(){acts.forEach(function(a){if(!a.querySelector('.term')||a._done){a.textContent='';a._for=null}});
+    Array.prototype.forEach.call(box.querySelectorAll('.tile[aria-pressed="true"]'),function(x){x.setAttribute('aria-pressed','false')})}
+  function toggle(b,act,key,fill){
+    var on=b.getAttribute('aria-pressed')==='true';
+    if(act.querySelector('.term')&&!act._done&&!on){/* login berjalan di bilah ini: jangan ditimpa */}
+    closeActs();openKey=null;
+    if(!on){b.setAttribute('aria-pressed','true');act._for=key;openKey=key;act.textContent='';fill(act)}
+  }
+  function reload(after){if(after&&D){var nt=h('p','note','Memperbarui status… (bisa sampai 40 detik)');pOut.insertBefore(nt,pOut.firstChild)}
+    return swrGet('/api/conn',function(d){if(box.isConnected){D=d;draw()}}).catch(function(e){loadErr(pOut,e)})}
+  function startLogin(act,url,body){
+    var m=act.querySelector('.msg.start');if(m){m.className='msg start';m.textContent='Memulai…'}
+    return api(url,body).then(function(r){act._done=false;loginPanel(act,r.login,function(){act._done=true;setTimeout(function(){reload(true)},800)})})
+      .catch(function(e){if(m){m.className='msg err start';m.textContent=emsg(e)}else alert(emsg(e))});
+  }
+  function draw(){
+    pOut.textContent='';mOut.textContent='';acts=[];
+    (D.errors||[]).forEach(function(t){pOut.appendChild(h('p','msg err',t))});
+    if(D.login){var lb=h('div');pOut.appendChild(lb);loginPanel(lb,D.login,function(){setTimeout(function(){reload(true)},800)})}
+    /* ---- Model ---- */
+    var grid=h('div','tiles'),act=h('div');pOut.appendChild(grid);pOut.appendChild(act);acts.push(act);
+    D.providers.forEach(function(p){
+      var acc={hermes:p.accounts.hermes.length>0,openclaw:p.accounts.openclaw.length>0},any=acc.hermes||acc.openclaw;
+      var b=tile({id:p.icon,name:p.name,st:any?'on':'off',stLabel:any?'tersambung':'belum',title:p.name,desc:p.desc,
+        meta:['Hermes: '+(p.accounts.hermes.map(function(x){return x.label}).join(', ')||'belum'),
+              'OpenClaw: '+(p.accounts.openclaw.map(function(x){return x.agent+' · '+x.label}).join(', ')||'belum'),'Klik untuk '+(any?'mengelola':'menyambungkan')]});
+      b.insertBefore(sysChips(acc),b.querySelector('.st'));
+      b.onclick=function(){toggle(b,act,'p:'+p.id,function(a){provAct(a,p)})};
+      grid.appendChild(b);
+    });
+    var cAny=D.custom.length>0;
+    var cb=tile({id:'custom',name:'Endpoint lain',sub:'9router, LiteLLM, dll.',st:cAny?'on':'off',title:'Endpoint kompatibel OpenAI',
+      desc:'Penyedia apa pun yang kompatibel OpenAI: 9router (http://localhost:20128/v1 bila dipasang), LiteLLM, vLLM, Groq, dan sejenisnya.',
+      meta:[cAny?'Tersambung: '+D.custom.map(function(x){return x.name}).join(', '):'','Klik untuk mengelola']});
+    cb.onclick=function(){toggle(cb,act,'custom',customAct)};grid.appendChild(cb);
+    var lgd=h('div','legend');lgd.appendChild(h('span',null,'H = Hermes (Flash dan timnya), O = OpenClaw (Himura, Riset, Ali). Hijau = sudah tersambung.'));pOut.appendChild(lgd);
+    /* ---- MCP ---- */
+    mOut.appendChild(h('div','gh','Tersambung'));
+    var g2=h('div','tiles'),a2=h('div');mOut.appendChild(g2);mOut.appendChild(a2);acts.push(a2);
+    D.mcp.servers.forEach(function(s){
+      var acc={hermes:!!s.hermes,openclaw:!!s.openclaw},on=(s.hermes&&s.hermes.enabled)||(s.openclaw&&s.openclaw.enabled);
+      var b=tile({id:s.name,name:s.title,st:on?'on':'off',title:s.title,desc:s.desc||((s.hermes||s.openclaw).url||(s.hermes||s.openclaw).command||''),
+        badge:s.official?['Resmi','on']:null,meta:['Klik untuk tes, login, nyala/mati, atau hapus']});
+      b.insertBefore(sysChips(acc),b.querySelector('.st'));
+      b.onclick=function(){toggle(b,a2,'m:'+s.name,function(a){mcpAct(a,s)})};g2.appendChild(b);
+    });
+    var ab=h('button','tile add');ab.type='button';ab.setAttribute('aria-pressed','false');ab.appendChild(h('span','plus','+'));ab.appendChild(h('span','nm','Tambah MCP sendiri'));
+    var tp=h('span','ttip');tp.appendChild(h('b',null,'Tambah MCP sendiri'));tp.appendChild(document.createTextNode('Sambungkan server MCP yang tidak ada di katalog, lewat alamat URL atau perintah.'));ab.appendChild(tp);
+    ab.onclick=function(){toggle(ab,a2,'add',addAct)};g2.appendChild(ab);
+    var ch=h('div','gh','Katalog'),q=searchBox('Cari di katalog, misalnya notion');q.style.cssText='margin:0 0 6px;width:280px';
+    mOut.appendChild(ch);mOut.appendChild(q);
+    var catOut=h('div');mOut.appendChild(catOut);
+    function drawCat(){
+      catOut.textContent='';var w=q.value.trim().toLowerCase(),groups={},order=['Desain dan video','Produktivitas','Riset dan web','Lainnya'];
+      D.mcp.catalog.forEach(function(c){if(w&&(c.name+' '+c.desc).toLowerCase().indexOf(w)<0)return;(groups[c.group]=groups[c.group]||[]).push(c)});
+      order.concat(Object.keys(groups).filter(function(g){return order.indexOf(g)<0})).forEach(function(g){
+        if(!groups[g])return;catOut.appendChild(h('div','gh2',g+' ('+groups[g].length+')'));
+        var gg=h('div','tiles'),ga=h('div');catOut.appendChild(gg);catOut.appendChild(ga);acts.push(ga);
+        groups[g].forEach(function(c){
+          var b=tile({id:c.name,name:c.title,st:'off',title:c.title,desc:c.desc,
+            meta:['Login: '+({oauth:'OAuth',none:'tanpa login',env:'API key',header:'token'}[c.auth]||c.auth),c.stdio?'Hanya untuk Hermes':'','Klik untuk memasang']});
+          b.onclick=function(){toggle(b,ga,'c:'+c.name,function(a){catAct(a,c)})};gg.appendChild(b);
+        });
+      });
+      if(!catOut.firstChild)catOut.appendChild(h('p','note','Tidak ada yang cocok.'));
+    }
+    q.oninput=drawCat;drawCat();
+    mOut.appendChild(h('p','note','Katalog berasal dari daftar MCP resmi yang disetujui Hermes, ditambah Higgsfield, Playwright, Fetch, Brave Search, dan Firecrawl dari sumber resmi masing-masing. Setelah MCP ditambah atau dinyalakan, agent memakainya mulai sesi berikutnya.'));
+  }
+  function accList(a,p){
+    var ul=h('ul','hist');
+    p.accounts.hermes.forEach(function(x){
+      var li=h('li');li.appendChild(h('strong',null,'Hermes'));li.appendChild(h('span',null,x.label));li.appendChild(h('span','pill on',x.type));
+      var rb=h('button','btn warn','Putuskan'),m=h('span','msg');li.appendChild(rb);li.appendChild(m);
+      confirm2(rb,'Putuskan','Login ini dihapus dari Hermes. Kalau ini satu-satunya login penyedia ini, model yang memakainya berhenti bekerja.',m,function(){
+        rb.disabled=true;api('/api/conn/remove',{provider:x.provider,id:x.id}).then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);rb.disabled=false})});
+      ul.appendChild(li);
+    });
+    p.accounts.openclaw.forEach(function(x){
+      var li=h('li');li.appendChild(h('strong',null,'OpenClaw · '+x.agent));li.appendChild(h('span',null,x.label));
+      li.appendChild(h('span','pill '+(x.status==='ok'?'on':'lock'),x.status==='ok'?'sehat':x.status));ul.appendChild(li);
+    });
+    if(ul.firstChild){a.appendChild(h('div','gh','Sambungan yang ada'));a.appendChild(ul);
+      if(p.accounts.openclaw.length)a.appendChild(h('p','note','Login OpenClaw hanya bisa dihapus saat gateway berhenti; hapus lewat OpenClaw Control → Models bila perlu.'))}
+  }
+  function provAct(act,p){
+    var a=h('div','act'),hd=h('div','hd');hd.appendChild(h('strong',null,p.name));a.appendChild(hd);a.appendChild(h('p','note',p.desc));
+    accList(a,p);
+    a.appendChild(h('div','gh','Tambah sambungan'));
+    var sys=p.methods.hermes.length?'hermes':'openclaw',method=null,body=h('div');
+    var sysSeg=segBox([['hermes','Hermes',p.methods.hermes.length?null:'Tidak tersedia untuk Hermes'],['openclaw','OpenClaw',p.methods.openclaw.length?null:'Tidak tersedia untuk OpenClaw']],sys,function(v){sys=v;drawBody()});
+    a.appendChild(fieldBox('Untuk',null,sysSeg));a.appendChild(body);
+    function drawBody(){
+      body.textContent='';var ms=p.methods[sys];method=ms.indexOf(method)>=0?method:ms[0];
+      var why=sys==='openclaw'&&p.oc_oauth_note?p.oc_oauth_note:p.no_oauth||'Penyedia ini tidak punya login OAuth di sini.';
+      body.appendChild(fieldBox('Cara login',null,segBox([['oauth','OAuth'+(p.oauth_label?' · '+p.oauth_label:''),ms.indexOf('oauth')<0?why:null],['api','API key',ms.indexOf('api')<0?'Tidak tersedia':null]],method,function(v){method=v;hint()})));
+      var hn=h('p','note');body.appendChild(hn);
+      var ag=null;
+      if(sys==='openclaw'){ag=selBox(D.oc_agents.map(function(x){return [x.id,x.name+(x.main?' (agent utama)':'')]}),'Agent OpenClaw');
+        var mn=D.oc_agents.filter(function(x){return x.main})[0];if(mn)ag.value=mn.id;
+        body.appendChild(fieldBox('Agent OpenClaw','Login OpenClaw disimpan per agent.',ag))}
+      if(ms.indexOf('oauth')<0&&(p.no_oauth||(sys==='openclaw'&&p.oc_oauth_note)))body.appendChild(h('p','note',why));
+      var bar=h('div','bar'),go=h('button','btn','Mulai'),m=h('span','msg start');bar.appendChild(go);bar.appendChild(m);body.appendChild(bar);
+      function hint(){hn.textContent=method==='oauth'?'Dashboard menjalankan login resmi di server lalu menampilkan tautan dan kode. Token disimpan langsung oleh '+(sys==='hermes'?'Hermes':'OpenClaw')+'.':
+        'Setelah menekan Mulai, perintah resmi meminta key. Tempel key di kolom Jawaban. Key langsung disimpan oleh '+(sys==='hermes'?'Hermes':'OpenClaw')+', tidak ditampilkan, dan tidak dicatat dashboard. '+(p.api_label||'')}
+      hint();
+      go.onclick=function(){go.disabled=true;startLogin(act,'/api/conn/login',{provider:p.id,system:sys,method:method,agent:ag?ag.value:null}).then(function(){go.disabled=false})};
+    }
+    drawBody();act.appendChild(a);
+  }
+  function customAct(act){
+    var a=h('div','act');a.appendChild(h('div','hd')).appendChild(h('strong',null,'Endpoint kompatibel OpenAI (Hermes)'));
+    if(D.custom.length){var ul=h('ul','hist');D.custom.forEach(function(x){var li=h('li');li.appendChild(h('strong',null,x.name));li.appendChild(h('span','s',x.url+(x.key_env?' · key di '+x.key_env:'')));
+      var rb=h('button','btn warn','Hapus'),m=h('span','msg');li.appendChild(rb);li.appendChild(m);
+      confirm2(rb,'Hapus','Endpoint '+x.name+' dihapus dari Hermes beserta key-nya.',m,function(){rb.disabled=true;api('/api/conn/custom/remove',{name:x.name}).then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);rb.disabled=false})});
+      ul.appendChild(li)});a.appendChild(ul)}
+    var n=h('input');n.type='text';n.id=kid();n.placeholder='misalnya 9router';n.maxLength=31;
+    var u=h('input');u.type='url';u.id=kid();u.placeholder='http://localhost:20128/v1';u.style.maxWidth='420px';
+    var k=h('input');k.type='password';k.id=kid();k.autocomplete='off';k.placeholder='kosongkan bila tidak perlu';
+    a.appendChild(fieldBox('Nama','Huruf kecil, angka, dan tanda hubung. Dipakai di pilihan model Hermes.',n));
+    a.appendChild(fieldBox('Alamat (base URL)','9router berjalan di http://localhost:20128/v1 bila dipasang di server ini.',u));
+    a.appendChild(fieldBox('API key','Disimpan di ~/.hermes/.env (hanya bisa dibaca user hermes), tidak ditampilkan lagi.',k));
+    var bar=h('div','bar'),go=h('button','btn','Simpan'),m=h('span','msg');bar.appendChild(go);bar.appendChild(m);a.appendChild(bar);
+    a.appendChild(h('p','note','Saat ini endpoint lain hanya untuk Hermes. Untuk OpenClaw, tambahkan lewat OpenClaw Control → Models.'));
+    go.onclick=function(){go.disabled=true;m.className='msg';m.textContent='Menyimpan…';
+      api('/api/conn/custom',{name:n.value.trim(),url:u.value.trim(),key:k.value}).then(function(){k.value='';reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);go.disabled=false})};
+    act.appendChild(a);
+  }
+  function mcpAct(act,s){
+    var a=h('div','act'),hd=h('div','hd');hd.appendChild(h('strong',null,s.title));if(s.official)hd.appendChild(h('span','pill on','Resmi'));a.appendChild(hd);
+    if(s.desc)a.appendChild(h('p','note',s.desc));
+    var out=h('pre','cmd');out.hidden=true;out.style.maxHeight='260px';
+    [['hermes','Hermes'],['openclaw','OpenClaw']].forEach(function(x){
+      var c=s[x[0]],row=h('div','bar');row.appendChild(h('strong',null,x[1]));
+      if(!c){
+        var src=s.hermes||s.openclaw;row.appendChild(h('span','pill off','Belum'));
+        if(src&&src.url&&src.auth!=='header'){var add=h('button','btn sec','Tambahkan ke '+x[1]),m0=h('span','msg start');row.appendChild(add);row.appendChild(m0);
+          add.onclick=function(){add.disabled=true;m0.className='msg start';m0.textContent='Menambahkan…';
+            api('/api/mcp/add',{name:s.name,url:src.url,auth:src.auth==='oauth'?'oauth':'none',targets:[x[0]]}).then(function(r){
+              if(r.oauth)return startLogin(act,'/api/mcp/login',{name:s.name,system:x[0]});reload(true)}).catch(function(e){m0.className='msg err';m0.textContent=emsg(e);add.disabled=false})}}
+        else if(src)row.appendChild(h('span','note','Server lewat perintah; tambahkan manual bila perlu.'));
+        a.appendChild(row);return;
+      }
+      row.appendChild(h('span','pill '+(c.enabled?'on':'off'),c.enabled?'Nyala':'Mati'));
+      row.appendChild(h('span','s',(c.url||c.command)+(c.auth?' · '+c.auth:'')));
+      var t=h('button','btn sec','Tes'),tg=h('button','btn sec',c.enabled?'Matikan':'Nyalakan'),rm=h('button','btn warn','Hapus'),m=h('span','msg start');
+      t.onclick=function(){t.disabled=true;out.hidden=false;out.textContent='Menguji '+s.name+' di '+x[1]+'… (sampai 2 menit)';
+        api('/api/mcp/test',{name:s.name,system:x[0]}).then(function(r){out.textContent=(r.ok?'BERHASIL\n':'GAGAL\n')+r.out}).catch(function(e){out.textContent=emsg(e)}).then(function(){t.disabled=false})};
+      tg.onclick=function(){tg.disabled=true;api('/api/mcp/toggle',{name:s.name,system:x[0],enabled:!c.enabled}).then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);tg.disabled=false})};
+      row.appendChild(t);
+      if(c.auth==='oauth'){var lo=h('button','btn sec','Login');lo.onclick=function(){lo.disabled=true;startLogin(act,'/api/mcp/login',{name:s.name,system:x[0]}).then(function(){lo.disabled=false})};row.appendChild(lo)}
+      row.appendChild(tg);row.appendChild(rm);row.appendChild(m);
+      confirm2(rm,'Hapus','MCP '+s.name+' dihapus dari '+x[1]+'.',m,function(){rm.disabled=true;api('/api/mcp/remove',{name:s.name,system:x[0]}).then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);rm.disabled=false})});
+      a.appendChild(row);
+    });
+    a.appendChild(out);act.appendChild(a);
+  }
+  function targetsBox(hOk,oOk,hDef){
+    var w=h('div'),cs={};
+    [['hermes','Hermes (Flash dan tim)',hOk,hDef],['openclaw','OpenClaw (Himura, Riset, Ali)',oOk,false]].forEach(function(x){
+      var l=h('label','chk'),c=h('input');c.type='checkbox';c.checked=!!x[3]&&x[2];c.disabled=!x[2];l.appendChild(c);l.appendChild(h('span',null,x[1]+(x[2]?'':' (tidak tersedia)')));w.appendChild(l);cs[x[0]]=c});
+    w.vals=function(){return Object.keys(cs).filter(function(k){return cs[k].checked})};return w;
+  }
+  function afterAdd(act,name,r,targets){
+    if(!r.oauth){reload(true);return}
+    var a=h('div','act');a.appendChild(h('p','msg ok','MCP '+name+' ditambahkan ke '+r.done.join(' dan ')+'. Sekarang login:'));
+    var bar=h('div','bar');targets.forEach(function(t){var b=h('button','btn','Login untuk '+(t==='hermes'?'Hermes':'OpenClaw'));
+      b.onclick=function(){startLogin(act,'/api/mcp/login',{name:name,system:t})};bar.appendChild(b)});
+    a.appendChild(bar);act.textContent='';act.appendChild(a);
+  }
+  function catAct(act,c){
+    var a=h('div','act'),hd=h('div','hd');hd.appendChild(h('strong',null,c.title));hd.appendChild(h('span','pill on','Resmi'));
+    hd.appendChild(h('span','note','Login: '+({oauth:'OAuth',none:'tanpa login',env:'API key'}[c.auth]||c.auth)));a.appendChild(hd);
+    a.appendChild(h('p','note',c.desc));
+    var tg=targetsBox(true,!c.stdio,true);a.appendChild(fieldBox('Pasang untuk',null,tg));
+    var k=null;if(c.env_key){k=h('input');k.type='password';k.id=kid();k.autocomplete='off';a.appendChild(fieldBox('API key ('+c.env_key+')','Disimpan di berkas .env agent (hanya bisa dibaca user agent itu), tidak ditampilkan lagi.',k))}
+    var bar=h('div','bar'),go=h('button','btn',c.auth==='oauth'?'Pasang lalu login':'Pasang'),m=h('span','msg start');bar.appendChild(go);bar.appendChild(m);a.appendChild(bar);
+    go.onclick=function(){var t=tg.vals();go.disabled=true;m.className='msg start';m.textContent='Memasang…';
+      api('/api/mcp/add',{name:c.name,catalog:true,targets:t,secret:k?k.value:null}).then(function(r){afterAdd(act,c.name,r,t)}).catch(function(e){m.className='msg err start';m.textContent=emsg(e);go.disabled=false})};
+    act.appendChild(a);
+  }
+  function addAct(act){
+    var a=h('div','act');a.appendChild(h('div','hd')).appendChild(h('strong',null,'Tambah MCP sendiri'));
+    var n=h('input');n.type='text';n.id=kid();n.placeholder='misalnya canva';n.maxLength=40;a.appendChild(fieldBox('Nama','Huruf kecil, angka, - dan _.',n));
+    var kind='url',auth='none',body=h('div');
+    a.appendChild(fieldBox('Jenis',null,segBox([['url','URL (HTTP)'],['cmd','Perintah (stdio)']],kind,function(v){kind=v;drawB()})));a.appendChild(body);
+    var u,cm,tk;
+    function drawB(){
+      body.textContent='';
+      if(kind==='url'){
+        u=h('input');u.type='url';u.id=kid();u.placeholder='https://mcp.contoh.com/mcp';u.style.maxWidth='420px';body.appendChild(fieldBox('Alamat',null,u));
+        var tb=h('div');body.appendChild(fieldBox('Login',null,segBox([['none','Tanpa login'],['oauth','OAuth'],['header','Token di header']],auth,function(v){auth=v;dt()})));body.appendChild(tb);
+        function dt(){tb.textContent='';tk=null;if(auth==='header'){tk=h('input');tk.type='password';tk.id=kid();tk.autocomplete='off';tb.appendChild(fieldBox('Token','Dikirim sebagai Authorization: Bearer …; disimpan di .env agent, tidak ditampilkan lagi.',tk))}}
+        dt();
+      }else{
+        cm=h('input');cm.type='text';cm.id=kid();cm.placeholder='npx -y @contoh/mcp-server';cm.style.maxWidth='420px';
+        body.appendChild(fieldBox('Perintah','Diawali npx, uvx, bunx, node, atau python3. Dijalankan sebagai user agent, bukan root.',cm));
+        body.appendChild(h('p','callout','Server MCP lewat perintah menjalankan kode dari pihak lain di server. Pasang hanya dari pembuat yang Anda percayai.'));
+      }
+    }
+    drawB();
+    var tg=targetsBox(true,true,true);a.appendChild(fieldBox('Dipakai oleh',null,tg));
+    var bar=h('div','bar'),go=h('button','btn','Simpan'),m=h('span','msg start');bar.appendChild(go);bar.appendChild(m);a.appendChild(bar);
+    go.onclick=function(){var t=tg.vals(),body2={name:n.value.trim(),targets:t};
+      if(kind==='url'){body2.url=u.value.trim();body2.auth=auth;if(tk)body2.secret=tk.value}else body2.command=cm.value.trim();
+      go.disabled=true;m.className='msg start';m.textContent='Menyimpan…';
+      api('/api/mcp/add',body2).then(function(r){afterAdd(act,body2.name,r,t)}).catch(function(e){m.className='msg err start';m.textContent=emsg(e);go.disabled=false})};
+    act.appendChild(a);
+  }
+  reload(false);
+}
+
 (function(){
   if(location.hash==='#rem'){showTab('rem');return}
-  var hv={'#sesi':'sesi','#cron':'cron','#log':'log','#skill':'skill','#pasang':'pasang'}[location.hash];
+  var hv={'#sesi':'sesi','#cron':'cron','#log':'log','#skill':'skill','#pasang':'pasang','#koneksi':'koneksi'}[location.hash];
   if(hv){showTab(hv);return}
   var m=location.hash.match(/^#agent(?:\/([a-z]+)\/([a-z0-9_-]+))?$/);
   if(!m)return;
