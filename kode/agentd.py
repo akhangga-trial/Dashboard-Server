@@ -704,7 +704,9 @@ def nous_free():
 
 
 # Model dari endpoint preset di menu Koneksi (providers.<nama> di config Hermes).
-HM_PRESET_MODELS = {"longcat": [("LongCat-2.0", "LongCat 2.0 (konteks 1 juta)")]}
+HM_PRESET_MODELS = {"longcat": [("LongCat-2.0", "LongCat 2.0 (konteks 1 juta)")],
+                    "groq": [("openai/gpt-oss-120b", "Groq gratis · GPT-OSS 120B"),
+                             ("openai/gpt-oss-20b", "Groq gratis · GPT-OSS 20B")]}
 
 
 def preset_models():
@@ -747,10 +749,73 @@ def opencode_free():
         return []
 
 
+# Model NVIDIA NIM (build.nvidia.com), dibaca dari katalog publik NIM. Hanya model chat (embedding,
+# penjaga konten, reranker, dll. dilewati). Kosong bila Hermes belum punya key nvidia.
+NVIDIA_HM = "nvidia"
+NVIDIA_SKIP = re.compile(r"embed|safety|guard|rerank|reward|retriev|parse|ocr|asr|tts|clip|bolt|detector|translate|pii", re.I)
+# Hanya keluarga model chat umum yang layak untuk agent (katalog NIM juga memuat model khusus).
+NVIDIA_KEEP = re.compile(r"kimi|glm|mistral-large|nemotron-3|minimax|step-|laguna|gemma|qwen|deepseek|gpt-oss|llama", re.I)
+nvstate = new_state()
+
+
+def build_nvidia_models():
+    if not any(r["provider"] == NVIDIA_HM for r in hm_auth_list()):
+        return []
+    r = hm_cli("curl -sS -m 30 https://integrate.api.nvidia.com/v1/models", timeout=45)
+    try:
+        lst = json.loads(r.stdout.decode("utf-8", "replace")).get("data") or []
+    except (ValueError, AttributeError):
+        raise Err("katalog NVIDIA NIM tidak terbaca")
+    preset = {i for ms in HM_PRESET_MODELS.values() for i, _ in ms}   # id yang sama dipegang penyedia preset
+    return [(m["id"], "NVIDIA · " + m["id"]) for m in lst
+            if isinstance(m.get("id"), str) and MODEL_RE.match(m["id"]) and not NVIDIA_SKIP.search(m["id"])
+            and NVIDIA_KEEP.search(m["id"])
+            and m["id"] not in preset]
+
+
+def nvidia_models():
+    try:
+        return list(swr(nvstate, build_nvidia_models, OPENCODE_TTL))
+    except Exception:
+        return []
+
+
+# Model gratis OpenRouter (akhiran :free) yang mendukung tool calling dan konteks >= 64K, dibaca
+# dari katalog publik OpenRouter. Kosong bila Hermes belum punya key openrouter.
+OPENROUTER_HM = "openrouter"
+orstate = new_state()
+
+
+def build_openrouter_free():
+    if not any(r["provider"] == OPENROUTER_HM for r in hm_auth_list()):
+        return []
+    r = hm_cli("curl -sS -m 40 https://openrouter.ai/api/v1/models", timeout=60)
+    try:
+        lst = json.loads(r.stdout.decode("utf-8", "replace")).get("data") or []
+    except (ValueError, AttributeError):
+        raise Err("katalog OpenRouter tidak terbaca")
+    out = []
+    for m in lst:
+        mid = m.get("id")
+        if (isinstance(mid, str) and mid.endswith(":free") and MODEL_RE.match(mid)
+                and "tools" in (m.get("supported_parameters") or []) and (m.get("context_length") or 0) >= 64000):
+            out.append((mid, "OpenRouter gratis · " + mid.replace(":free", "")))
+    return out
+
+
+def openrouter_free():
+    try:
+        nous_ids = {i for i, _ in (nstate["data"] or [])}
+        return [m for m in swr(orstate, build_openrouter_free, OPENCODE_TTL) if m[0] not in nous_ids]
+    except Exception:
+        return []
+
+
 def hermes_models():
-    """Pilihan model Flash: daftar tetap, model gratis Nous dan OpenCode Zen, endpoint preset
-    (LongCat), dan model Gemini bila plugin OAuth Gemini nyala."""
-    base = list(HERMES_MODELS) + nous_free() + opencode_free() + preset_models()
+    """Pilihan model Flash: daftar tetap, model gratis Nous, OpenCode Zen dan OpenRouter, model
+    NVIDIA NIM, endpoint preset (LongCat, Groq), dan model Gemini bila plugin OAuth Gemini nyala."""
+    base = (list(HERMES_MODELS) + nous_free() + opencode_free() + openrouter_free() + nvidia_models()
+            + preset_models())
     if gemini_plugin_state()[1]:
         base += agy_models()
     return base
@@ -766,6 +831,10 @@ def hermes_provider(model):
             return n
     if model in {i for i, _ in (ozstate["data"] or [])}:
         return OPENCODE_HM
+    if model in {i for i, _ in (nvstate["data"] or [])}:
+        return NVIDIA_HM
+    if model not in {i for i, _ in (nstate["data"] or [])} and model in {i for i, _ in (orstate["data"] or [])}:
+        return OPENROUTER_HM
     if model in {i for i, _ in (nstate["data"] or [])} or ("/" in model and model.endswith(":free")):
         return "nous"
     return "openai-codex" if model.startswith("gpt-") else "anthropic"
@@ -2819,6 +2888,22 @@ PROVIDERS = [
      "api_label": "API key OpenCode Zen (opencode.ai/auth)",
      "no_oauth": "OpenCode Zen hanya memakai API key.",
      "oc_oauth_note": "OpenCode Zen hanya memakai API key (plugin resmi @openclaw/opencode-provider)."},
+    {"id": "nvidia", "name": "NVIDIA NIM", "icon": "nvidia",
+     "desc": "Model dari build.nvidia.com (Kimi, GLM, Mistral Large, Nemotron, dll.), gratis untuk anggota NVIDIA Developer "
+             "Program (sekitar 40 permintaan/menit, verifikasi nomor HP). Model chat NIM otomatis muncul di pilihan model Flash "
+             "setelah key disimpan. Catatan: sebagian sumber menyebut ini kredit uji coba, bukan gratis selamanya.",
+     "hm": {"api": NVIDIA_HM}, "oc": {"api": "nvidia"},
+     "api_label": "API key NVIDIA (build.nvidia.com, menu API Keys; diawali nvapi-)",
+     "no_oauth": "NVIDIA NIM hanya memakai API key.",
+     "oc_oauth_note": "NVIDIA NIM hanya memakai API key (plugin bawaan OpenClaw)."},
+    {"id": "groq", "name": "Groq", "icon": "groq",
+     "desc": "Inferensi sangat cepat. Free tier tanpa kartu (sekitar 30 permintaan/menit, 1.000/hari untuk sebagian model). "
+             "Setelah key disimpan, GPT-OSS 120B dan 20B muncul di pilihan model Flash.",
+     "hm": {"api": "custom"}, "oc": {"api": "groq"},
+     "hm_custom": {"name": "groq", "url": "https://api.groq.com/openai/v1"},
+     "api_label": "API key Groq (console.groq.com/keys; diawali gsk_)",
+     "no_oauth": "Groq hanya memakai API key.",
+     "oc_oauth_note": "Groq hanya memakai API key (plugin resmi @openclaw/groq-provider)."},
     {"id": "deepseek", "name": "DeepSeek", "icon": "deepseek",
      "desc": "Model DeepSeek (chat dan reasoner), murah untuk tugas panjang.",
      "hm": {"api": "deepseek"}, "oc": {"api": "deepseek"}, "api_label": "API key DeepSeek (platform.deepseek.com)"},
@@ -2826,7 +2911,7 @@ PROVIDERS = [
 PROV = {p["id"]: p for p in PROVIDERS}
 HM_PROV_TILE = {"anthropic": "claude", "openai-codex": "openai", "openai-api": "openai", "nous": "nous",
                 "gemini": "gemini", "openrouter": "openrouter", "deepseek": "deepseek", GEMINI_PLUGIN: "gemini",
-                OPENCODE_HM: "opencode"}
+                OPENCODE_HM: "opencode", NVIDIA_HM: "nvidia"}
 # Peringatan yang wajib disetujui pemilik sebelum plugin OAuth Gemini dipasang.
 GEMINI_PLUGIN_WARN = [
     "Plugin ini TIDAK RESMI. Buatan komunitas (neerazz/hermes-antigravity-oauth), bukan dari Google dan bukan dari Nous.",
@@ -2838,7 +2923,7 @@ GEMINI_PLUGIN_WARN = [
     "Plugin bisa berhenti bekerja kapan saja kalau Google mengubah sistemnya. Pemakaian mengurangi kuota langganan akun itu.",
     "Jalur resmi dan aman: API key Google AI Studio (pilih cara login API key di bawah).",
 ]
-OC_PROV_TILE = {"longcat": "longcat", "opencode": "opencode", "anthropic": "claude", "claude-cli": "claude", "openai": "openai", "google": "gemini",
+OC_PROV_TILE = {"longcat": "longcat", "opencode": "opencode", "nvidia": "nvidia", "groq": "groq","anthropic": "claude", "claude-cli": "claude", "openai": "openai", "google": "gemini",
                 "openrouter": "openrouter", "deepseek": "deepseek"}
 
 # MCP tambahan di luar katalog Hermes (dicek dari sumber resmi masing-masing, 28 Nov 2026).
@@ -3111,6 +3196,10 @@ def build_conn():
         provs.append(d)
     if bool(tiles["opencode"]["hermes"]) != bool(ozstate["data"]):
         ozstate["dirty"] = True   # key OpenCode baru disimpan/dihapus: daftar model gratis dibaca ulang
+    if bool(tiles["nvidia"]["hermes"]) != bool(nvstate["data"]):
+        nvstate["dirty"] = True
+    if bool(tiles["openrouter"]["hermes"]) != bool(orstate["data"]):
+        orstate["dirty"] = True
     mcp = build_mcp(hc, oc)
     return {"providers": provs, "custom": custom, "oc_agents": [{"id": a["id"], "name": a["name"], "main": a["main"]} for a in oc_agents],
             "mcp": mcp, "errors": errors}
