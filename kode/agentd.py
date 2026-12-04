@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Dashboard Server · dibuat oleh Aboe-BZ32 (https://github.com/akhangga-trial/Dashboard-Server)
 """Pelayan kendali agent untuk dashboard. Jalan sebagai root, hanya menerima
 perintah dari layanan web lewat soket lokal, dan hanya perintah di daftar OPS.
 
@@ -714,7 +715,24 @@ def preset_models():
         provs = hm_conf_full().get("providers") or {}
     except Err:
         return []
-    return [m for n, ms in HM_PRESET_MODELS.items() if isinstance(provs.get(n), dict) for m in ms]
+    out = [m for n, ms in HM_PRESET_MODELS.items() if isinstance(provs.get(n), dict) for m in ms]
+    return out + [(m, "%s · %s" % (n, m)) for n, m in hm_custom_models(provs)]
+
+
+def hm_custom_models(provs=None):
+    """(nama provider, model) dari koneksi model custom Hermes yang menyala (menu Koneksi)."""
+    if provs is None:
+        try:
+            provs = hm_conf_full().get("providers") or {}
+        except Err:
+            return []
+    out = []
+    for n, v in provs.items():
+        if isinstance(n, str) and n not in HM_PRESET_MODELS and isinstance(v, dict) \
+                and v.get("enabled", True) not in (False, "false"):
+            out += [(n, m) for m in model_ids(v.get("models")) or model_ids([v.get("default_model")])
+                    if MODEL_RE.match(m)]
+    return out
 
 
 # Model gratis OpenCode Zen ($0 masuk dan keluar), dibaca dari katalog publik Zen. Hanya model
@@ -828,6 +846,9 @@ def hermes_provider(model):
         return GEMINI_PLUGIN
     for n, ms in HM_PRESET_MODELS.items():
         if model in [i for i, _ in ms]:
+            return n
+    for n, m in hm_custom_models():
+        if m == model:
             return n
     if model in {i for i, _ in (ozstate["data"] or [])}:
         return OPENCODE_HM
@@ -3172,16 +3193,14 @@ def build_conn():
             t = OC_PROV_TILE.get(r["provider"])
             if t:
                 tiles[t]["openclaw"].append(dict(r, agent=a["name"], agent_id=a["id"]))
-    custom = []
     preset = {p["hm_custom"]["name"]: p["id"] for p in PROVIDERS if p.get("hm_custom")}
     for name, v in (hc.get("providers") or {}).items():
         if isinstance(v, dict) and name in preset:
             tiles[preset[name]]["hermes"].append({"provider": name, "label": "API key di " + str(v.get("key_env") or "-"),
                                                   "type": "api_key", "id": None, "custom": name, "status": "ok"})
-            continue
-        if isinstance(v, dict) and isinstance(name, str):
-            custom.append({"name": name, "url": str(v.get("api") or v.get("base_url") or "")[:200],
-                           "key_env": str(v.get("key_env") or ""), "system": "hermes"})
+    custom = custom_conns(hc, oc) if res[1][0] and res[2][0] else []
+    if not res[2][0]:
+        errors.append("Pengaturan OpenClaw tidak terbaca.")
     provs = []
     for p in PROVIDERS:
         d = {k: p.get(k) for k in ("id", "name", "icon", "desc", "oauth_label", "api_label", "no_oauth", "oc_oauth_note",
@@ -3220,7 +3239,8 @@ def op_conn(req):
     if j and j.get("kind") == "plugin" and j["state"] != "running" and (j.get("ended") or 0) > cstate["t"]:
         cstate["dirty"] = True    # plugin baru dipasang/dicopot: status Koneksi dibaca ulang
         gstate["dirty"] = True
-    out = cached(cstate, build_conn, CONN_TTL, req)
+    out = dict(cached(cstate, build_conn, CONN_TTL, req))
+    out["custom"] = [dict(c, test=ctest.get(c["name"])) for c in out.get("custom") or []]
     s = login["s"]
     out["login"] = login_public(s) if s and not s["done"] else None
     return out
@@ -3326,22 +3346,291 @@ def op_conn_custom(req):
     return {"ok": True}
 
 
+def hm_custom_unset(name, v):
+    r = hm_cli(HM_ENV + "hermes config unset providers.%s" % name, timeout=60)
+    hm_ok(r, "hapus endpoint")
+    ev = v.get("key_env") if isinstance(v, dict) else None
+    if isinstance(ev, str) and ev == env_name(name):
+        set_env_line(ev, None)
+
+
 def op_conn_custom_remove(req):
-    name = req.get("name")
-    if not isinstance(name, str) or not CUSTOM_RE.match(name):
+    """Hapus koneksi model custom dari Hermes dan/atau OpenClaw (system kosong = keduanya),
+    beserta key-nya di berkas .env agent."""
+    name, system = req.get("name"), req.get("system")
+    if not isinstance(name, str) or not CUSTOM_RE.match(name) or system not in (None, "hermes", "openclaw"):
         raise Err("nama tidak sah")
-    hc = hm_conf_full()
-    v = (hc.get("providers") or {}).get(name)
-    if not isinstance(v, dict):
-        raise Err("endpoint itu tidak ada")
+    hc, oc = hm_conf_full(), oc_conf()
+    hv = (hc.get("providers") or {}).get(name)
+    ocv = ((oc.get("models") or {}).get("providers") or {}).get(name)
+    off = custom_off()
+    done = []
     with wlock:
-        r = hm_cli(HM_ENV + "hermes config unset providers.%s" % name, timeout=60)
-        hm_ok(r, "hapus endpoint")
-        ev = v.get("key_env")
-        if isinstance(ev, str) and ev == env_name(name):
-            set_env_line(ev, None)
-    print("hapus endpoint hermes %s" % name, flush=True)
+        if system in (None, "hermes") and isinstance(hv, dict):
+            hm_custom_unset(name, hv)
+            done.append("Hermes")
+        if system in (None, "openclaw") and (isinstance(ocv, dict) or name in off):
+            if isinstance(ocv, dict):
+                oc_custom_unset(name)
+            if name in off:
+                off.pop(name)
+                save_custom_off(off)
+            set_env_line(env_name(name), None, "openclaw")
+            done.append("OpenClaw")
+    if not done:
+        raise Err("koneksi itu tidak ada")
+    ctest.pop(name, None)
+    mstate["dirty"] = mstate["data"] is not None
+    print("hapus koneksi model %s dari %s" % (name, ", ".join(done)), flush=True)
+    return {"ok": True, "done": done}
+
+
+# ---- Koneksi model custom: endpoint kompatibel OpenAI atau Anthropic, untuk Hermes dan OpenClaw ----
+# Hermes: providers.<nama> di config.yaml (api, transport, models, key_env, enabled).
+# OpenClaw: models.providers.<nama> di openclaw.json (baseUrl, api, models, apiKey dari .env).
+# OpenClaw tidak punya saklar mati untuk provider, jadi provider yang dimatikan dipindah ke
+# CUSTOM_OFF (tanpa key; key tetap di ~/.openclaw/.env) dan dikembalikan saat dinyalakan.
+CUSTOM_OFF = "/var/lib/server-dash/custom-off.json"
+CUSTOM_API = {"openai": ("chat_completions", "openai-completions"),
+              "anthropic": ("anthropic_messages", "anthropic-messages")}
+CUSTOM_MODELS_MAX = 40
+ctest = {}    # nama -> hasil tes terakhir {ok, ms, error, t}
+
+
+def custom_off():
+    try:
+        with open(CUSTOM_OFF, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_custom_off(d):
+    tmp = CUSTOM_OFF + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, CUSTOM_OFF)
+
+
+def custom_reserved():
+    return (set(HM_PROV_TILE) | set(OC_PROV_TILE) | {"custom", "providers"}
+            | {p["hm_custom"]["name"] for p in PROVIDERS if p.get("hm_custom")})
+
+
+def model_ids(ms):
+    if isinstance(ms, dict):
+        ms = list(ms)
+    out = []
+    for m in ms if isinstance(ms, list) else []:
+        i = m.get("id") if isinstance(m, dict) else m
+        if isinstance(i, str) and i.strip() and not i.startswith("__") and i.strip() not in out:
+            out.append(i.strip()[:80])
+    return out[:CUSTOM_MODELS_MAX]
+
+
+def custom_conns(hc, oc):
+    """Satu baris per nama koneksi custom, dengan status di tiap sistem."""
+    preset = {p["hm_custom"]["name"] for p in PROVIDERS if p.get("hm_custom")}
+    rows = {}
+
+    def row(name, url, api, models):
+        r = rows.setdefault(name, {"name": name, "url": url, "api": api, "models": models,
+                                   "hermes": None, "openclaw": None})
+        r["models"] = r["models"] or models
+        return r
+    for name, v in (hc.get("providers") or {}).items():
+        if isinstance(name, str) and isinstance(v, dict) and name not in preset:
+            tr = str(v.get("transport") or v.get("api_mode") or "")
+            r = row(name, str(v.get("api") or v.get("url") or v.get("base_url") or "")[:200],
+                    "anthropic" if "anthropic" in tr else "openai",
+                    model_ids(v.get("models")) or model_ids([v.get("default_model")]))
+            r["hermes"] = {"enabled": v.get("enabled", True) not in (False, "false"), "key": bool(v.get("key_env"))}
+    ocp = ((oc.get("models") or {}).get("providers") or {})
+    items = [(n, v, True) for n, v in ocp.items()] + [(n, v, False) for n, v in custom_off().items() if n not in ocp]
+    for name, v, on in items:
+        if isinstance(name, str) and isinstance(v, dict):
+            r = row(name, str(v.get("baseUrl") or "")[:200],
+                    "anthropic" if str(v.get("api") or "").startswith("anthropic") else "openai", model_ids(v.get("models")))
+            r["openclaw"] = {"enabled": on, "key": bool(v.get("apiKey"))}
+    return sorted(rows.values(), key=lambda r: r["name"])
+
+
+def env_get(key, user):
+    path = HM_HOME + "/.env" if user == "hermes" else OC_ENV
+    for ln in read_file(user, path).split("\n"):
+        if ln.startswith(key + "="):
+            return ln[len(key) + 1:].strip() or None
+    return None
+
+
+def oc_custom_unset(name):
+    r = oc_cli("openclaw config unset models.providers.%s" % name, timeout=120)
+    if r.returncode != 0:
+        oc_patch({"models": {"providers": {name: None}}}, "hapus provider custom")
+
+
+def custom_req(req):
+    name, url, api, key = req.get("name"), req.get("url"), req.get("api") or "openai", req.get("key")
+    if not isinstance(name, str) or not CUSTOM_RE.match(name):
+        raise Err("nama: huruf kecil, angka, dan tanda hubung, 2-31 karakter")
+    if not isinstance(url, str) or not URL_RE.match(url.strip()):
+        raise Err("alamat harus diawali http:// atau https://")
+    if api not in CUSTOM_API:
+        raise Err("jenis tidak sah")
+    if key not in (None, "") and (not isinstance(key, str) or not KEY_RE.match(key.strip())):
+        raise Err("key tidak sah")
+    models = req.get("models") or []
+    if not isinstance(models, list) or len(models) > CUSTOM_MODELS_MAX \
+            or any(not isinstance(m, str) or not MODEL_RE.match(m.strip()) for m in models):
+        raise Err("nama model tidak sah (maks. %d model)" % CUSTOM_MODELS_MAX)
+    targets = req.get("targets")
+    if not isinstance(targets, list) or not targets or any(t not in SYSTEMS for t in targets):
+        raise Err("pilih minimal satu: Hermes atau OpenClaw")
+    return name, url.strip().rstrip("/"), api, (key or "").strip() or None, list(dict.fromkeys(m.strip() for m in models)), targets
+
+
+def oc_custom_spec(url, api, models, has_key, ev):
+    spec = {"baseUrl": url, "api": CUSTOM_API[api][1], "models": [{"id": m, "name": m} for m in models]}
+    if has_key:
+        spec["apiKey"] = "${%s}" % ev   # dibaca dari ~/.openclaw/.env (cara di dokumentasi OpenClaw)
+    return spec
+
+
+def op_conn_custom_save(req):
+    """Tambah (new=true) atau ubah koneksi model custom. Key kosong saat mengubah = key lama dipakai."""
+    name, url, api, key, models, targets = custom_req(req)
+    if name in custom_reserved():
+        raise Err("nama itu dipakai penyedia bawaan")
+    if "openclaw" in targets and not models:
+        raise Err("OpenClaw butuh minimal satu nama model")
+    hc, oc = hm_conf_full(), oc_conf()
+    cur = next((c for c in custom_conns(hc, oc) if c["name"] == name), None)
+    if req.get("new") and cur:
+        raise Err("nama itu sudah dipakai koneksi lain")
+    if not req.get("new") and not cur:
+        raise Err("koneksi itu tidak ada")
+    ev = env_name(name)
+    if not key and cur:
+        key = env_get(ev, "hermes") or env_get(ev, "openclaw")
+    done = []
+    with wlock:
+        if "hermes" in targets:
+            spec = {"api": url, "transport": CUSTOM_API[api][0]}
+            if models:
+                spec["models"], spec["default_model"] = models, models[0]
+            if key:
+                set_env_line(ev, key)
+                spec["key_env"] = ev
+            if cur and cur["hermes"] and not cur["hermes"]["enabled"]:
+                spec["enabled"] = False
+            r = hm_cli(HM_ENV + "hermes config set providers.%s %s" % (name, shlex.quote(json.dumps(spec))), timeout=60)
+            hm_ok(r, "simpan koneksi")
+            done.append("Hermes")
+        elif cur and cur["hermes"]:
+            hm_custom_unset(name, (hc.get("providers") or {}).get(name))
+        if "openclaw" in targets:
+            if key:
+                set_env_line(ev, key, "openclaw")
+            spec = oc_custom_spec(url, api, models, bool(key), ev)
+            if cur and cur["openclaw"] and not cur["openclaw"]["enabled"]:
+                off = custom_off()
+                off[name] = spec
+                save_custom_off(off)
+            else:
+                if cur and cur["openclaw"]:
+                    oc_custom_unset(name)   # ganti utuh: model yang dibuang ikut hilang
+                oc_patch({"models": {"mode": "merge", "providers": {name: spec}}}, "simpan provider custom")
+            done.append("OpenClaw")
+        elif cur and cur["openclaw"]:
+            if cur["openclaw"]["enabled"]:
+                oc_custom_unset(name)
+            off = custom_off()
+            if off.pop(name, None) is not None:
+                save_custom_off(off)
+            set_env_line(ev, None, "openclaw")
+    mstate["dirty"] = mstate["data"] is not None
+    print("koneksi model %s -> %s (%s, %d model%s) di %s" % (name, url, api, len(models), ", dengan key" if key else "",
+                                                             ", ".join(done)), flush=True)
+    return {"ok": True, "done": done}
+
+
+def op_conn_custom_toggle(req):
+    name, en = req.get("name"), req.get("enabled")
+    if not isinstance(name, str) or not CUSTOM_RE.match(name) or not isinstance(en, bool):
+        raise Err("permintaan tidak sah")
+    hc, oc = hm_conf_full(), oc_conf()
+    cur = next((c for c in custom_conns(hc, oc) if c["name"] == name), None)
+    if not cur:
+        raise Err("koneksi itu tidak ada")
+    with wlock:
+        if cur["hermes"] and cur["hermes"]["enabled"] != en:
+            r = hm_cli(HM_ENV + "hermes config set providers.%s.enabled %s" % (name, "true" if en else "false"), timeout=60)
+            hm_ok(r, "nyala/mati koneksi")
+        if cur["openclaw"] and cur["openclaw"]["enabled"] != en:
+            off = custom_off()
+            if en:
+                oc_patch({"models": {"mode": "merge", "providers": {name: off[name]}}}, "nyalakan provider custom")
+                off.pop(name)
+            else:
+                off[name] = ((oc.get("models") or {}).get("providers") or {})[name]
+                save_custom_off(off)   # simpan dulu, baru hapus dari OpenClaw
+                oc_custom_unset(name)
+            save_custom_off(off)
+    mstate["dirty"] = mstate["data"] is not None
+    print("koneksi model %s %s" % (name, "nyala" if en else "mati"), flush=True)
     return {"ok": True}
+
+
+def op_conn_custom_test(req):
+    """Tes endpoint lewat GET <base>/models. Dipakai untuk koneksi tersimpan (name saja) atau
+    isian formulir (url, api, key) sebelum disimpan; key kosong = key tersimpan dipakai."""
+    import urllib.error
+    import urllib.request
+    name, url, api, key = req.get("name"), req.get("url"), req.get("api") or "openai", req.get("key")
+    if name is not None and (not isinstance(name, str) or not CUSTOM_RE.match(name)):
+        raise Err("nama tidak sah")
+    cur = None
+    if name:
+        cur = next((c for c in custom_conns(hm_conf_full(), oc_conf()) if c["name"] == name), None)
+    if not url and cur:
+        url, api = cur["url"], cur["api"]
+    if not isinstance(url, str) or not URL_RE.match(url.strip()) or api not in CUSTOM_API:
+        raise Err("alamat harus diawali http:// atau https://")
+    if key not in (None, "") and (not isinstance(key, str) or not KEY_RE.match(key.strip())):
+        raise Err("key tidak sah")
+    key = (key or "").strip() or (env_get(env_name(name), "hermes") or env_get(env_name(name), "openclaw") if cur else None)
+    hd = {"User-Agent": "server-dash", "Accept": "application/json"}
+    if key and api == "anthropic":
+        hd.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
+    elif key:
+        hd["Authorization"] = "Bearer " + key
+    t0 = time.time()
+    res = {"ok": False, "models": []}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url.strip().rstrip("/") + "/models", headers=hd), timeout=20) as r:
+            body = r.read(4 * 1024 * 1024)
+        d = json.loads(body.decode("utf-8", "replace"))
+        lst = (d.get("data") or d.get("models") or []) if isinstance(d, dict) else d if isinstance(d, list) else []
+        ids = []
+        for m in lst[:400] if isinstance(lst, list) else []:
+            i = m.get("id") if isinstance(m, dict) else m
+            if isinstance(i, str) and MODEL_RE.match(i) and i not in ids:
+                ids.append(i)
+        res.update(ok=True, models=ids, total=len(lst) if isinstance(lst, list) else 0)
+    except urllib.error.HTTPError as e:
+        res["error"] = "HTTP %d%s" % (e.code, " (key salah atau belum diisi)" if e.code in (401, 403) else
+                                      " (alamat /models tidak ada; endpoint mungkin tetap bisa dipakai)" if e.code == 404 else "")
+    except ValueError:
+        res["error"] = "jawaban bukan JSON; periksa alamat (biasanya diakhiri /v1)"
+    except Exception as e:
+        reason = getattr(e, "reason", e)
+        res["error"] = "tidak tersambung: %s" % str(reason)[:160]
+    res["ms"] = int((time.time() - t0) * 1000)
+    if cur:
+        ctest[name] = {"ok": res["ok"], "ms": res["ms"], "error": res.get("error"), "t": int(time.time())}
+    return res
 
 
 # ---- MCP ----
@@ -3572,12 +3861,14 @@ OPS = {"oc_link": op_oc_link, "agents": op_agents, "agent": op_agent, "file_get"
        "team": op_team, "team_save": op_team_save, "team_file_get": op_team_file_get,
        "team_file_put": op_team_file_put, "team_archive": op_team_archive, "team_restore": op_team_restore,
        "conn": op_conn, "conn_login": op_conn_login, "conn_remove": op_conn_remove, "conn_custom": op_conn_custom,
-       "conn_custom_remove": op_conn_custom_remove, "login_poll": op_login_poll, "login_input": op_login_input,
+       "conn_custom_remove": op_conn_custom_remove, "conn_custom_save": op_conn_custom_save,
+       "conn_custom_toggle": op_conn_custom_toggle, "conn_custom_test": op_conn_custom_test, "login_poll": op_login_poll, "login_input": op_login_input,
        "login_callback": op_login_callback, "login_cancel": op_login_cancel, "mcp_add": op_mcp_add,
        "mcp_login": op_mcp_login, "mcp_test": op_mcp_test, "mcp_toggle": op_mcp_toggle, "mcp_remove": op_mcp_remove}
 READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status", "usage", "model",
             "archives", "work", "sessions", "cron", "logs", "skills", "install_status",
-            "install_job", "skill_search", "team", "team_file_get", "conn", "login_poll", "mcp_test"}
+            "install_job", "skill_search", "team", "team_file_get", "conn", "login_poll", "mcp_test",
+            "conn_custom_test"}
 
 
 class Handler(socketserver.StreamRequestHandler):

@@ -225,7 +225,7 @@ Kode ini berasal dari satu server tertentu, jadi beberapa nama masih tertulis la
 | Di mana | Yang diubah |
 | --- | --- |
 | `kode/agentd.py`, `HERMES_DEFAULT_NAME` | Nama tampilan agent Hermes utama (bawaan `Flash`). |
-| `kode/index.html`, `<title>` dan `class="brand"` | Judul "Server hermes" di tab browser dan menu samping. |
+| `kode/index.html`, `<title>` dan `class="brand"` | Judul "Dashboard Server" di tab browser dan menu samping (juga di `kode/login.html`). |
 | `kode/index.html`, teks keterangan halaman Sesi, Tugas terjadwal, Skills, dan Pekerjaan & rem | Nama agent contoh (Himura, Riset, Ali, Flash). |
 
 Setelah mengubah, jalankan ulang `bash kode/install.sh`.

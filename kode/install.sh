@@ -1,4 +1,5 @@
 #!/bin/bash
+# Dashboard Server · dibuat oleh Aboe-BZ32 (https://github.com/akhangga-trial/Dashboard-Server)
 # Pemasang dashboard server. Jalankan sebagai root dari folder berisi berkasnya.
 # Aman dijalankan ulang: password, kode HP, dan sertifikat yang sudah ada tidak diubah.
 set -euo pipefail

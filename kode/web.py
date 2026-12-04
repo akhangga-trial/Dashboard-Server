@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Dashboard Server · dibuat oleh Aboe-BZ32 (https://github.com/akhangga-trial/Dashboard-Server)
 """Layanan web dashboard server: HTTPS + login (password + kode sekali pakai).
 Jalan sebagai user srvdash, tanpa hak khusus.
 
@@ -516,6 +517,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/team/archive": "team_archive", "/api/team/restore": "team_restore",
                    "/api/conn/login": "conn_login", "/api/conn/remove": "conn_remove",
                    "/api/conn/custom": "conn_custom", "/api/conn/custom/remove": "conn_custom_remove",
+                   "/api/conn/custom/save": "conn_custom_save", "/api/conn/custom/toggle": "conn_custom_toggle",
+                   "/api/conn/custom/test": "conn_custom_test",
                    "/api/login/input": "login_input", "/api/login/callback": "login_callback",
                    "/api/login/cancel": "login_cancel", "/api/mcp/add": "mcp_add", "/api/mcp/login": "mcp_login",
                    "/api/mcp/test": "mcp_test", "/api/mcp/toggle": "mcp_toggle", "/api/mcp/remove": "mcp_remove"}

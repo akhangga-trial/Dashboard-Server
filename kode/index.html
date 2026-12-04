@@ -1,10 +1,14 @@
 <!doctype html>
+<!--
+  Dashboard Server · halaman utama dashboard.
+  Dibuat oleh Aboe-BZ32. https://github.com/akhangga-trial/Dashboard-Server
+-->
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Server hermes</title>
+<title>Dashboard Server</title>
 <style>
 /* Tema "Hermes Teal", sama dengan dashboard Hermes. Hanya gelap. */
 :root{color-scheme:dark;--page:#041c1c;--surface:#062626;--side:#031818;--ink:#ffe6cb;--ink2:rgba(255,230,203,.74);--muted:rgba(255,230,203,.52);--grid:rgba(255,230,203,.12);--axis:rgba(255,230,203,.30);--border:rgba(255,230,203,.20);--series:#ffe6cb;--on:#041c1c;--good:#3ddc84;--good-text:#3ddc84;--crit:#ff8a7a;--warn:#ffbd38;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
@@ -28,7 +32,7 @@ body{margin:0;background:var(--page) radial-gradient(ellipse at 60% -20%,rgba(25
 .sys .dn{color:var(--crit)}
 .sidefoot{border-top:1px solid var(--border);padding:10px 18px}
 .sidefoot button{width:100%;font:500 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink2);background:none;border:1px solid var(--border);padding:8px;cursor:pointer}
-main{flex:1;min-width:0}
+main{flex:1;min-width:0;display:flex;flex-direction:column}
 .topbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;min-height:56px;padding:10px 24px;background:rgba(4,28,28,.92);backdrop-filter:blur(6px);border-bottom:1px solid var(--border)}
 .topbar h1{font-size:18px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;margin:0;flex:1 1 auto}
 #menuBtn{display:none;font:500 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink);background:none;border:1px solid var(--border);padding:7px 10px;cursor:pointer}
@@ -244,12 +248,30 @@ pre.term{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;min-height
 .callout ul{margin:6px 0 0 18px;padding:0}.callout li{margin:3px 0}
 input[type=password],input[type=url]{font:inherit;color:inherit;background:var(--page);border:1px solid var(--border);padding:7px 10px;width:100%;max-width:360px}
 .act .bar strong{min-width:80px}
+/* Koneksi custom dan tabel Koneksi saya */
+.kvg{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;font-size:13px;margin:12px 0}
+.kvg dt{font:600 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding-top:2px}
+.kvg dd{margin:0;font:12.5px var(--mono);overflow-wrap:anywhere}
+.kvg .pill,#vKoneksi td .pill{text-transform:none;margin:0 4px 4px 0}
+.act .hd .logo svg{width:32px;height:32px;display:block}
+.sysp .chk{margin:4px 0}
+.pickm{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:160px;overflow:auto}
+.pickm .hint{width:100%;font-size:12px;color:var(--muted)}
+.pickm button.pill{background:none;color:var(--ink2);cursor:pointer;text-transform:none}
+.pickm button.pill:hover{color:var(--ink)}
+#vKoneksi td.mono{font:12px var(--mono);color:var(--ink2);overflow-wrap:anywhere;max-width:260px}
+#vKoneksi td .acts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;align-items:center}
+#vKoneksi td .acts .btn{padding:4px 10px;font-size:11px}
+#vKoneksi .nowrap{white-space:nowrap}
+/* Kredit pembuat di bagian bawah */
+.credit{margin-top:auto;max-width:1120px;padding:14px 24px 22px;border-top:1px solid var(--grid);font:11px var(--mono);letter-spacing:.08em;color:var(--muted)}
+.credit b{color:var(--ink2);font-weight:600}
 </style>
 </head>
 <body>
 <div class="app">
 <aside id="side" aria-label="Menu">
-  <div class="brand">Server<br>hermes<small id="host">memuat…</small></div>
+  <div class="brand">Dashboard<br>Server<small id="host">memuat…</small></div>
   <nav id="nav">
     <button class="nv" data-v="server" aria-current="page"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7"/><rect x="3" y="13" width="18" height="7"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Server</button>
     <button class="nv" data-v="agents"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/></svg>Agent</button>
@@ -330,6 +352,7 @@ input[type=password],input[type=url]{font:inherit;color:inherit;background:var(-
   <p class="note" id="note"></p>
   </section>
 </div>
+<footer class="credit">Dashboard Server · dibuat oleh <b>Aboe-BZ32</b></footer>
 </main>
 </div>
 
@@ -1627,6 +1650,14 @@ function segBox(opts,cur,onch){
 function fieldBox(label,hint,ctl){var f=h('div','field');var l=h('label',null,label);if(ctl&&ctl.id)l.htmlFor=ctl.id;f.appendChild(l);if(hint)f.appendChild(h('div','hint',hint));if(ctl)f.appendChild(ctl);return f}
 function sysChips(acc){var s=h('span','sysc');[['H','hermes','Hermes'],['O','openclaw','OpenClaw']].forEach(function(x){var b=h('b',acc[x[1]]?'on':null,x[0]);b.title=x[2]+(acc[x[1]]?': tersambung':': belum');s.appendChild(b)});return s}
 var kseq=0;function kid(){return 'k'+(++kseq)}
+function hostOf(u){try{return new URL(u).host}catch(e){return u}}
+/* Status koneksi custom: [kelas titik, keterangan]. */
+function cStatus(c){
+  var on=(c.hermes&&c.hermes.enabled)||(c.openclaw&&c.openclaw.enabled);
+  if(!on)return ['off','Nonaktif'];
+  if(c.test&&!c.test.ok)return ['bad','Tes terakhir gagal: '+(c.test.error||'')];
+  return ['on',c.test?'Aktif, tes terakhir OK ('+c.test.ms+' ms)':'Aktif'];
+}
 
 /* Panel login: terminal perintah login resmi, kolom jawaban, dan kolom alamat localhost. */
 function loginPanel(box,lg,onDone){
@@ -1677,8 +1708,9 @@ function loginPanel(box,lg,onDone){
 function konView(){
   var box=$('vKoneksi');box.textContent='';
   box.appendChild(h('p','note','Sambungkan penyedia model AI dan server MCP untuk agent, lewat perintah resmi Hermes (hermes auth, hermes mcp) dan OpenClaw (openclaw models auth, openclaw mcp). Arahkan kursor ke kotak untuk keterangan, klik untuk mengelola.'));
-  var mh=h('h2',null,'Model AI'),pOut=h('div'),mcpH=h('h2',null,'Server MCP'),mOut=h('div');
-  [mh,pOut,mcpH,mOut].forEach(function(x){box.appendChild(x)});
+  var mh=h('h2',null,'Model AI'),pOut=h('div'),mcpH=h('h2',null,'Server MCP'),mOut=h('div'),myH=h('h2',null,'Koneksi saya'),myOut=h('div');
+  [mh,pOut,mcpH,mOut,myH,myOut].forEach(function(x){box.appendChild(x)});
+  var tiles_={},custAct=null,myFlt='all';
   pOut.appendChild(h('p','note','Memeriksa login di Hermes dan OpenClaw… (pertama kali bisa sampai 40 detik)'));
   var D=null,acts=[],openKey=null;
   function closeActs(){acts.forEach(function(a){if(!a.querySelector('.term')||a._done){a.textContent='';a._for=null}});
@@ -1697,7 +1729,7 @@ function konView(){
       .catch(function(e){if(m){m.className='msg err start';m.textContent=emsg(e)}else alert(emsg(e))});
   }
   function draw(){
-    pOut.textContent='';mOut.textContent='';acts=[];
+    pOut.textContent='';mOut.textContent='';acts=[];tiles_={};
     (D.errors||[]).forEach(function(t){pOut.appendChild(h('p','msg err',t))});
     if(D.login){var lb=h('div');pOut.appendChild(lb);loginPanel(lb,D.login,function(){setTimeout(function(){reload(true)},800)})}
     /* ---- Model ---- */
@@ -1708,14 +1740,22 @@ function konView(){
         meta:['Hermes: '+(p.accounts.hermes.map(function(x){return x.label}).join(', ')||'belum'),
               'OpenClaw: '+(p.accounts.openclaw.map(function(x){return x.agent+' · '+x.label}).join(', ')||'belum'),'Klik untuk '+(any?'mengelola':'menyambungkan')]});
       b.insertBefore(sysChips(acc),b.querySelector('.st'));
-      b.onclick=function(){toggle(b,act,'p:'+p.id,function(a){provAct(a,p)})};
+      b.onclick=function(){toggle(b,act,'p:'+p.id,function(a){provAct(a,p)})};tiles_['p:'+p.id]=b;
       grid.appendChild(b);
     });
-    var cAny=D.custom.length>0;
-    var cb=tile({id:'custom',name:'Endpoint lain',sub:'9router, LiteLLM, dll.',st:cAny?'on':'off',title:'Endpoint kompatibel OpenAI',
-      desc:'Penyedia apa pun yang kompatibel OpenAI: 9router (http://localhost:20128/v1 bila dipasang), LiteLLM, vLLM, Groq, dan sejenisnya.',
-      meta:[cAny?'Tersambung: '+D.custom.map(function(x){return x.name}).join(', '):'','Klik untuk mengelola']});
-    cb.onclick=function(){toggle(cb,act,'custom',customAct)};grid.appendChild(cb);
+    /* ---- Koneksi model custom (endpoint kompatibel OpenAI/Anthropic) ---- */
+    pOut.appendChild(h('div','gh','Koneksi custom · '+D.custom.length+' koneksi'));
+    var g3=h('div','tiles'),a3=h('div');pOut.appendChild(g3);pOut.appendChild(a3);acts.push(a3);custAct=a3;
+    D.custom.forEach(function(c){
+      var st=cStatus(c),acc={hermes:!!c.hermes,openclaw:!!c.openclaw};
+      var b=tile({id:'custom',name:c.name,sub:c.models[0]||hostOf(c.url),st:st[0],stLabel:st[1],title:c.name,desc:c.url,
+        badge:['custom','lock'],meta:[(c.api==='anthropic'?'Anthropic':'OpenAI')+'-compatible · '+c.models.length+' model',st[1],'Klik untuk tes, ubah, nyala/mati, atau hapus']});
+      b.insertBefore(sysChips(acc),b.querySelector('.st'));
+      b.onclick=function(){toggle(b,a3,'x:'+c.name,function(a){custInfo(a,c)})};tiles_['x:'+c.name]=b;g3.appendChild(b);
+    });
+    var nb=h('button','tile add');nb.type='button';nb.setAttribute('aria-pressed','false');nb.appendChild(h('span','plus','+'));nb.appendChild(h('span','nm','Tambah koneksi model'));nb.appendChild(h('span','ver','custom'));
+    var tp0=h('span','ttip');tp0.appendChild(h('b',null,'Tambah koneksi model'));tp0.appendChild(document.createTextNode('Provider di luar daftar bawaan: Ollama, vLLM, LM Studio, 9router, LiteLLM, DeepSeek, proxy sendiri, dan sejenisnya.'));nb.appendChild(tp0);
+    nb.onclick=function(){toggle(nb,a3,'x:new',function(a){custForm(a,null)})};g3.appendChild(nb);
     var lgd=h('div','legend');lgd.appendChild(h('span',null,'H = Hermes (Flash dan timnya), O = OpenClaw (Himura, Riset, Ali). Hijau = sudah tersambung.'));pOut.appendChild(lgd);
     /* ---- MCP ---- */
     mOut.appendChild(h('div','gh','Tersambung'));
@@ -1725,7 +1765,7 @@ function konView(){
       var b=tile({id:s.name,name:s.title,st:on?'on':'off',title:s.title,desc:s.desc||((s.hermes||s.openclaw).url||(s.hermes||s.openclaw).command||''),
         badge:s.official?['Resmi','on']:null,meta:['Klik untuk tes, login, nyala/mati, atau hapus']});
       b.insertBefore(sysChips(acc),b.querySelector('.st'));
-      b.onclick=function(){toggle(b,a2,'m:'+s.name,function(a){mcpAct(a,s)})};g2.appendChild(b);
+      b.onclick=function(){toggle(b,a2,'m:'+s.name,function(a){mcpAct(a,s)})};tiles_['m:'+s.name]=b;g2.appendChild(b);
     });
     var ab=h('button','tile add');ab.type='button';ab.setAttribute('aria-pressed','false');ab.appendChild(h('span','plus','+'));ab.appendChild(h('span','nm','Tambah MCP sendiri'));
     var tp=h('span','ttip');tp.appendChild(h('b',null,'Tambah MCP sendiri'));tp.appendChild(document.createTextNode('Sambungkan server MCP yang tidak ada di katalog, lewat alamat URL atau perintah.'));ab.appendChild(tp);
@@ -1749,6 +1789,7 @@ function konView(){
     }
     q.oninput=drawCat;drawCat();
     mOut.appendChild(h('p','note','Katalog berasal dari daftar MCP resmi yang disetujui Hermes, ditambah Higgsfield, Playwright, Fetch, Brave Search, dan Firecrawl dari sumber resmi masing-masing. Setelah MCP ditambah atau dinyalakan, agent memakainya mulai sesi berikutnya.'));
+    drawMine();
   }
   function accList(a,p){
     var ul=h('ul','hist');
@@ -1849,23 +1890,134 @@ function konView(){
       }).catch(function(){setTimeout(tick,4000)})})();
     }).catch(function(e){m.className='msg err';m.textContent=emsg(e);fail()});
   }
-  function customAct(act){
-    var a=h('div','act');a.appendChild(h('div','hd')).appendChild(h('strong',null,'Endpoint kompatibel OpenAI (Hermes)'));
-    if(D.custom.length){var ul=h('ul','hist');D.custom.forEach(function(x){var li=h('li');li.appendChild(h('strong',null,x.name));li.appendChild(h('span','s',x.url+(x.key_env?' · key di '+x.key_env:'')));
-      var rb=h('button','btn warn','Hapus'),m=h('span','msg');li.appendChild(rb);li.appendChild(m);
-      confirm2(rb,'Hapus','Endpoint '+x.name+' dihapus dari Hermes beserta key-nya.',m,function(){rb.disabled=true;api('/api/conn/custom/remove',{name:x.name}).then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);rb.disabled=false})});
-      ul.appendChild(li)});a.appendChild(ul)}
-    var n=h('input');n.type='text';n.id=kid();n.placeholder='misalnya 9router';n.maxLength=31;
-    var u=h('input');u.type='url';u.id=kid();u.placeholder='http://localhost:20128/v1';u.style.maxWidth='420px';
-    var k=h('input');k.type='password';k.id=kid();k.autocomplete='off';k.placeholder='kosongkan bila tidak perlu';
-    a.appendChild(fieldBox('Nama','Huruf kecil, angka, dan tanda hubung. Dipakai di pilihan model Hermes.',n));
-    a.appendChild(fieldBox('Alamat (base URL)','9router berjalan di http://localhost:20128/v1 bila dipasang di server ini.',u));
-    a.appendChild(fieldBox('API key','Disimpan di ~/.hermes/.env (hanya bisa dibaca user hermes), tidak ditampilkan lagi.',k));
-    var bar=h('div','bar'),go=h('button','btn','Simpan'),m=h('span','msg');bar.appendChild(go);bar.appendChild(m);a.appendChild(bar);
-    a.appendChild(h('p','note','Saat ini endpoint lain hanya untuk Hermes. Untuk OpenClaw, tambahkan lewat OpenClaw Control → Models.'));
-    go.onclick=function(){go.disabled=true;m.className='msg';m.textContent='Menyimpan…';
-      api('/api/conn/custom',{name:n.value.trim(),url:u.value.trim(),key:k.value}).then(function(){k.value='';reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);go.disabled=false})};
+  /* Buka panel sebuah tile dari tabel Koneksi saya. */
+  function openTile(key){var b=tiles_[key];if(!b)return;if(b.getAttribute('aria-pressed')!=='true')b.click();b.scrollIntoView({behavior:'smooth',block:'center'})}
+  function custSys(c){return [c.hermes?'Hermes':null,c.openclaw?'OpenClaw':null].filter(Boolean)}
+  function custOn(c){return !!((c.hermes&&c.hermes.enabled)||(c.openclaw&&c.openclaw.enabled))}
+  function custTest(c,btn,m,after){
+    btn.disabled=true;m.className='msg';m.textContent='Menguji…';
+    api('/api/conn/custom/test',{name:c.name}).then(function(r){
+      m.className='msg '+(r.ok?'ok':'err');m.textContent=r.ok?'Tersambung ('+r.ms+' ms'+(r.total?', '+r.total+' model tersedia':'')+')':'Gagal: '+r.error;
+      setTimeout(function(){reload()},600)}).catch(function(e){m.className='msg err';m.textContent=emsg(e)}).then(function(){btn.disabled=false;if(after)after()});
+  }
+  function custToggle(c,btn,m){
+    var en=!custOn(c);btn.disabled=true;m.className='msg';m.textContent=en?'Menyalakan…':'Mematikan…';
+    api('/api/conn/custom/toggle',{name:c.name,enabled:en}).then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);btn.disabled=false});
+  }
+  function custDelete(c,btn,m){
+    confirm2(btn,btn.textContent,'Koneksi '+c.name+' dan API key-nya dihapus dari '+custSys(c).join(' & ')+'. Agent yang memakai model ini sebagai default perlu dipindah ke model lain.',m,function(){
+      btn.disabled=true;api('/api/conn/custom/remove',{name:c.name}).then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);btn.disabled=false})});
+  }
+  function custInfo(act,c){
+    var a=h('div','act'),hd=h('div','hd');hd.appendChild(logo('custom',c.name));hd.appendChild(h('strong',null,c.name));hd.appendChild(h('span','pill lock','custom'));
+    hd.appendChild(h('span','note',(c.api==='anthropic'?'Anthropic':'OpenAI')+'-compatible'));a.appendChild(hd);
+    var dl=h('dl','kvg');function kv(k,v){dl.appendChild(h('dt',null,k));var dd=h('dd');if(v instanceof Node)dd.appendChild(v);else dd.textContent=v;dl.appendChild(dd)}
+    function pills(xs){var w=h('span');xs.forEach(function(x){w.appendChild(h('span','pill',x))});return w}
+    kv('Alamat',c.url);kv('Model',c.models.length?pills(c.models):'belum diisi');
+    var hasKey=(c.hermes&&c.hermes.key)||(c.openclaw&&c.openclaw.key);
+    kv('Kredensial',hasKey?'API key •••••••• (tersimpan di agent, tidak bisa dilihat)':'tanpa API key');
+    kv('Dipakai di',pills(custSys(c).map(function(n){var x=c[n.toLowerCase()];return n+(x.enabled?'':' (mati)')})));
+    var st=cStatus(c),sv=h('span',null,(st[0]==='on'?'● ':st[0]==='bad'?'● ':'○ ')+st[1]);sv.style.color=st[0]==='on'?'var(--good-text)':st[0]==='bad'?'var(--crit)':'var(--muted)';kv('Status',sv);
+    a.appendChild(dl);
+    var bar=h('div','bar'),t=h('button','btn','Tes koneksi'),e=h('button','btn sec','Edit'),tg=h('button','btn sec',custOn(c)?'Nonaktifkan':'Aktifkan'),rm=h('button','btn warn','Hapus koneksi'),m=h('span','msg');
+    [t,e,tg,rm,m].forEach(function(x){bar.appendChild(x)});a.appendChild(bar);
+    t.onclick=function(){custTest(c,t,m)};e.onclick=function(){act.textContent='';custForm(act,c)};tg.onclick=function(){custToggle(c,tg,m)};custDelete(c,rm,m);
     act.appendChild(a);
+  }
+  function custForm(act,c){
+    var a=h('div','act'),hd=h('div','hd');hd.appendChild(h('strong',null,c?'Edit '+c.name:'Tambah koneksi model'));a.appendChild(hd);
+    a.appendChild(h('p','note',c?'Nama tidak bisa diganti. Kosongkan API key bila tidak diganti.':'Untuk provider di luar daftar bawaan: Ollama, vLLM, LM Studio, 9router, LiteLLM, DeepSeek, Together, proxy sendiri, dan sejenisnya.'));
+    var api_=c?c.api:'openai';
+    a.appendChild(fieldBox('Jenis',null,segBox([['openai','OpenAI-compatible'],['anthropic','Anthropic-compatible']],api_,function(v){api_=v})));
+    var n=h('input');n.type='text';n.id=kid();n.maxLength=31;n.placeholder='misalnya ollama-rumah';if(c){n.value=c.name;n.disabled=true}
+    var u=h('input');u.type='url';u.id=kid();u.placeholder='https://api.contoh.com/v1';u.style.maxWidth='420px';if(c)u.value=c.url;
+    var k=h('input');k.type='password';k.id=kid();k.autocomplete='off';k.placeholder=c?'•••••••• tersimpan, kosongkan bila tidak diganti':'sk-… (kosongkan bila tidak perlu)';
+    var ms=h('input');ms.type='text';ms.id=kid();ms.placeholder='qwen3:14b, llama3.3';ms.style.maxWidth='520px';if(c)ms.value=c.models.join(', ');
+    a.appendChild(fieldBox('Nama koneksi','Huruf kecil, angka, dan tanda hubung. Jadi nama provider di Hermes dan OpenClaw.',n));
+    a.appendChild(fieldBox('Base URL','Biasanya diakhiri /v1. Ollama di server ini: http://localhost:11434/v1; 9router: http://localhost:20128/v1.',u));
+    a.appendChild(fieldBox('API key','Dikirim langsung ke berkas .env agent (hanya bisa dibaca user agent itu), tidak disimpan di dashboard dan tidak ditampilkan lagi.',k));
+    var fetchA=h('a',null,'Ambil daftar model otomatis');fetchA.href='#';fetchA.style.color='var(--ink2)';
+    var mh_=h('div','hint');mh_.appendChild(document.createTextNode('Pisahkan dengan koma. OpenClaw butuh minimal satu. '));mh_.appendChild(fetchA);
+    var pick=h('div','pickm');
+    var mf=fieldBox('Model',null,ms);mf.appendChild(mh_);mf.appendChild(pick);a.appendChild(mf);
+    var cur=c?{hermes:!!c.hermes,openclaw:!!c.openclaw}:{hermes:true,openclaw:false};
+    var sw=h('div','sysp'),cks={};
+    [['hermes','Hermes (Flash dan tim)'],['openclaw','OpenClaw (Himura, Riset, Ali)']].forEach(function(x){var ck=chkBox(x[1]);ck[1].checked=cur[x[0]];cks[x[0]]=ck[1];sw.appendChild(ck[0])});
+    a.appendChild(fieldBox('Pasang ke',c?'Hilangkan centang untuk mencabut koneksi dari sistem itu.':null,sw));
+    a.appendChild(h('p','callout','Sebelum disimpan, dashboard menguji koneksi dulu (GET /models). Kalau gagal, koneksi tetap bisa disimpan dalam keadaan nonaktif.'));
+    var bar=h('div','bar'),tb=h('button','btn sec','Tes dulu'),go=h('button','btn',c?'Simpan perubahan':'Simpan & sambungkan'),cancel=h('button','btn sec','Batal'),m=h('span','msg');
+    [tb,go,m].forEach(function(x){bar.appendChild(x)});cancel.style.marginLeft='auto';bar.appendChild(cancel);a.appendChild(bar);
+    function body(){return {name:n.value.trim(),url:u.value.trim(),api:api_,key:k.value,
+      models:ms.value.split(',').map(function(x){return x.trim()}).filter(Boolean),targets:Object.keys(cks).filter(function(x){return cks[x].checked}),new:!c}}
+    function test(){var b=body();return api('/api/conn/custom/test',{name:c?c.name:null,url:b.url,api:b.api,key:b.key})}
+    var failed=false;
+    function showModels(list){pick.textContent='';if(!list.length)return;
+      pick.appendChild(h('span','hint','Klik untuk menambah ('+list.length+' tersedia):'));
+      list.slice(0,200).forEach(function(id){var p=h('button','pill',id);p.type='button';p.onclick=function(){var xs=ms.value.split(',').map(function(x){return x.trim()}).filter(Boolean);if(xs.indexOf(id)<0)xs.push(id);ms.value=xs.join(', ')};pick.appendChild(p)})}
+    fetchA.onclick=function(ev){ev.preventDefault();m.className='msg';m.textContent='Mengambil daftar model…';
+      test().then(function(r){if(!r.ok){m.className='msg err';m.textContent='Gagal: '+r.error;return}
+        m.className='msg ok';m.textContent=r.models.length+' model ditemukan dari /models';
+        if(!ms.value.trim()&&r.models.length<=8)ms.value=r.models.join(', ');showModels(r.models)}).catch(function(e){m.className='msg err';m.textContent=emsg(e)})};
+    tb.onclick=function(){tb.disabled=true;m.className='msg';m.textContent='Menguji…';
+      test().then(function(r){m.className='msg '+(r.ok?'ok':'err');m.textContent=r.ok?'Tes: tersambung ('+r.ms+' ms, '+r.models.length+' model)':'Tes gagal: '+r.error;if(r.ok)showModels(r.models)})
+      .catch(function(e){m.className='msg err';m.textContent=emsg(e)}).then(function(){tb.disabled=false})};
+    function save(off){var b=body();go.disabled=true;m.className='msg';m.textContent='Menyimpan…';
+      api('/api/conn/custom/save',b).then(function(){
+        return off?api('/api/conn/custom/toggle',{name:b.name,enabled:false}):null}).then(function(){reload(true)})
+      .catch(function(e){m.className='msg err';m.textContent=emsg(e);go.disabled=false})}
+    go.onclick=function(){
+      var b=body();if(!b.name||!b.url){m.className='msg err';m.textContent='Nama dan Base URL wajib diisi.';return}
+      if(!b.targets.length){m.className='msg err';m.textContent='Pilih minimal satu: Hermes atau OpenClaw.';return}
+      if(failed){save(true);return}
+      go.disabled=true;m.className='msg';m.textContent='Menguji koneksi…';
+      test().then(function(r){if(r.ok){save(false);return}
+        failed=true;go.disabled=false;go.textContent='Simpan dalam keadaan nonaktif';m.className='msg err';m.textContent='Tes gagal: '+r.error+'. Perbaiki lalu Tes dulu, atau simpan dalam keadaan nonaktif.'})
+      .catch(function(e){m.className='msg err';m.textContent=emsg(e);go.disabled=false})};
+    [u,k].forEach(function(x){x.oninput=function(){if(failed){failed=false;go.textContent=c?'Simpan perubahan':'Simpan & sambungkan'}}});
+    cancel.onclick=function(){closeActs()};
+    act.appendChild(a);n.focus();
+  }
+  /* Tabel semua koneksi: model bawaan, custom, dan MCP. */
+  function drawMine(){
+    myOut.textContent='';
+    var bar=h('div','bar');bar.style.marginTop='0';
+    bar.appendChild(segBox([['all','Semua'],['model','Model AI'],['mcp','MCP']],myFlt,function(v){myFlt=v;drawMine()}));myOut.appendChild(bar);
+    var rows=[];
+    function sysP(list){var w=h('span');list.forEach(function(x){w.appendChild(h('span','pill',x))});return w}
+    function stCell(st){var w=h('span','nowrap'),d=h('span','st '+st[0]);d.style.cssText='position:static;display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px';w.appendChild(d);w.appendChild(document.createTextNode(st[1]));return w}
+    function nameCell(n,custom){var w=h('span');w.appendChild(h('strong',null,n));if(custom){w.appendChild(document.createTextNode(' '));w.appendChild(h('span','pill lock','custom'))}return w}
+    function btns(list){var w=h('span','acts');list.forEach(function(x){w.appendChild(x)});return w}
+    if(myFlt!=='mcp'){
+      D.providers.forEach(function(p){
+        var hs=p.accounts.hermes.length,os=p.accounts.openclaw.length;if(!hs&&!os)return;
+        var kl=h('button','btn sec','Kelola');kl.onclick=function(){openTile('p:'+p.id)};
+        var types=[].concat(p.accounts.hermes,p.accounts.openclaw).map(function(x){return x.type==='oauth'?'OAuth':x.type==='cli'?'CLI':'API key'});
+        rows.push([nameCell(p.name),'Model · '+types.filter(function(x,i){return types.indexOf(x)===i}).join(', '),'bawaan',sysP([hs?'Hermes':null,os?'OpenClaw':null].filter(Boolean)),stCell(['on','Aktif']),btns([kl])]);
+      });
+      D.custom.forEach(function(c){
+        var m=h('span','msg'),t=h('button','btn sec','Tes'),e=h('button','btn sec','Edit'),tg=h('button','btn sec',custOn(c)?'Off':'On'),rm=h('button','btn warn','Hapus');
+        t.onclick=function(){custTest(c,t,m)};tg.onclick=function(){custToggle(c,tg,m)};custDelete(c,rm,m);
+        e.onclick=function(){openTile('x:'+c.name);setTimeout(function(){if(custAct){custAct.textContent='';custForm(custAct,c)}},0)};
+        var row=[nameCell(c.name,true),'Model · '+(c.api==='anthropic'?'Anthropic':'OpenAI')+'-compatible',c.url,sysP(custSys(c)),stCell(cStatus(c)),btns([t,e,tg,rm,m])];
+        row.off=!custOn(c);rows.push(row);
+      });
+    }
+    if(myFlt!=='model'){
+      D.mcp.servers.forEach(function(s){
+        var src=s.hermes||s.openclaw,on=(s.hermes&&s.hermes.enabled)||(s.openclaw&&s.openclaw.enabled);
+        var kl=h('button','btn sec','Kelola');kl.onclick=function(){openTile('m:'+s.name)};
+        var tg=h('button','btn sec',on?'Off':'On'),m=h('span','msg');
+        tg.onclick=function(){tg.disabled=true;var ps=['hermes','openclaw'].filter(function(x){return s[x]&&s[x].enabled===!!on});
+          ps.reduce(function(pr,x){return pr.then(function(){return api('/api/mcp/toggle',{name:s.name,system:x,enabled:!on})})},Promise.resolve())
+          .then(function(){reload(true)}).catch(function(e){m.className='msg err';m.textContent=emsg(e);tg.disabled=false})};
+        var row=[nameCell(s.title),'MCP · '+(src.command?'stdio':'HTTP'),src.url||src.command,sysP([s.hermes?'Hermes':null,s.openclaw?'OpenClaw':null].filter(Boolean)),stCell(on?['on','Aktif']:['off','Nonaktif']),btns([kl,tg,m])];
+        row.off=!on;rows.push(row);
+      });
+    }
+    if(!rows.length){myOut.appendChild(h('p','note','Belum ada koneksi.'));return}
+    var tw=table([['Nama'],['Jenis'],['Alamat'],['Dipakai di'],['Status'],['Aksi']],rows);
+    Array.prototype.forEach.call(tw.querySelectorAll('tbody tr'),function(tr,i){if(rows[i].off)tr.style.opacity='.55';tr.children[2].className='mono'});
+    myOut.appendChild(tw);
   }
   function mcpAct(act,s){
     var a=h('div','act'),hd=h('div','hd');hd.appendChild(h('strong',null,s.title));if(s.official)hd.appendChild(h('span','pill on','Resmi'));a.appendChild(hd);

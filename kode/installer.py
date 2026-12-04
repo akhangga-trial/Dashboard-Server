@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Dashboard Server · dibuat oleh Aboe-BZ32 (https://github.com/akhangga-trial/Dashboard-Server)
 """Pemasang alat dan skill untuk dashboard.
 
 Dijalankan oleh layanan server-dash-install@<id>.service (root, tanpa kurungan

@@ -1,10 +1,14 @@
 <!doctype html>
+<!--
+  Dashboard Server · halaman masuk.
+  Dibuat oleh Aboe-BZ32. https://github.com/akhangga-trial/Dashboard-Server
+-->
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Masuk · Server hermes</title>
+<title>Masuk · Dashboard Server</title>
 <style>
 :root{color-scheme:dark;--page:#041c1c;--surface:#062626;--ink:#ffe6cb;--ink2:rgba(255,230,203,.72);--border:rgba(255,230,203,.22);--crit:#ff8a7a}
 *{box-sizing:border-box}
@@ -19,11 +23,13 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--ink);outline-of
 button{width:100%;margin-top:18px;padding:10px 12px;font:600 13px/1.4 ui-monospace,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--page);background:var(--ink);border:0;cursor:pointer}
 #msg{margin:0 0 16px;font-size:14px;color:var(--crit)}
 #msg:empty{display:none}
+.credit{margin-top:18px;text-align:center;font:11px ui-monospace,Consolas,monospace;letter-spacing:.08em;color:rgba(255,230,203,.5)}
+.credit b{color:var(--ink2);font-weight:600}
 </style>
 </head>
 <body>
 <form method="post" action="/login">
-  <h1>Server<br>hermes</h1>
+  <h1>Dashboard<br>Server</h1>
   <p>Masukkan password dashboard.</p>
   <div id="msg" role="alert"></div>
   <label for="pw">Password</label>
@@ -31,6 +37,7 @@ button{width:100%;margin-top:18px;padding:10px 12px;font:600 13px/1.4 ui-monospa
   <label for="code" style="margin-top:14px">Kode dari aplikasi autentikator</label>
   <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6 angka, kosongkan bila belum dipasang">
   <button type="submit">Masuk</button>
+  <div class="credit">Dashboard Server · dibuat oleh <b>Aboe-BZ32</b></div>
 </form>
 <script>
 var e=new URLSearchParams(location.search).get('e');

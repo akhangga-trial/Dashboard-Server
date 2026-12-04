@@ -1,4 +1,6 @@
-# Server dashboard
+# Dashboard Server
+
+Dibuat oleh **Aboe-BZ32**.
 
 Dashboard web kecil untuk satu server Linux: status server, plus panel kendali agent
 [OpenClaw](https://openclaw.ai) dan Hermes (daftar agent, kartu peran, berkas aturan dengan
@@ -7,6 +9,10 @@ riwayat versi, chat, pemakaian token, pilihan model, sub-agent, tugas terjadwal,
 Halaman **Pemasangan** memasang alat yang dibutuhkan server dan agent dengan satu tombol
 (alat dasar, Python, Node.js, FFmpeg, Google Chrome atau Firefox, OpenClaw, Hermes Agent), serta
 mencari dan memasang skill agent dari registry resmi OpenClaw dan Hermes.
+
+Halaman **Koneksi** menyambungkan penyedia model AI (login resmi atau API key), koneksi model
+custom (endpoint kompatibel OpenAI atau Anthropic, untuk Hermes dan OpenClaw), dan server MCP,
+lengkap dengan tabel "Koneksi saya" untuk tes, ubah, nyala/mati, dan hapus.
 
 Hanya memakai pustaka standar Python 3. Tidak ada dependensi pihak ketiga.
 

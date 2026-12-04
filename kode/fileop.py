@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Dashboard Server · dibuat oleh Aboe-BZ32 (https://github.com/akhangga-trial/Dashboard-Server)
 """Operasi berkas untuk dashboard. Dijalankan agentd SEBAGAI user pemilik agent
 (openclaw atau hermes), bukan root, sehingga tidak bisa keluar dari home user itu.
 

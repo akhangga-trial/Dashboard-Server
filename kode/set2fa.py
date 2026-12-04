@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Dashboard Server · dibuat oleh Aboe-BZ32 (https://github.com/akhangga-trial/Dashboard-Server)
 """Memasang atau mengganti kode sekali pakai (aplikasi autentikator) untuk login
 dashboard. Jalankan sebagai root di terminal Anda sendiri.
 
@@ -37,8 +38,8 @@ def main():
         print("Kode HP dimatikan. Login berikutnya hanya bisa melihat, tidak bisa mengendalikan agent.")
         return
     secret = base64.b32encode(secrets.token_bytes(20)).decode()
-    label = urllib.parse.quote("Server hermes:admin")
-    uri = "otpauth://totp/%s?secret=%s&issuer=%s" % (label, secret, urllib.parse.quote("Server hermes"))
+    label = urllib.parse.quote("Dashboard Server:admin")
+    uri = "otpauth://totp/%s?secret=%s&issuer=%s" % (label, secret, urllib.parse.quote("Dashboard Server"))
     print("\nBuka aplikasi autentikator di HP (Google Authenticator, Microsoft Authenticator,")
     print("Aegis, atau sejenisnya), lalu tambahkan akun dengan memindai kode ini:\n")
     if shutil.which("qrencode"):
@@ -46,7 +47,7 @@ def main():
     else:
         print("(qrencode tidak terpasang, pakai kunci di bawah)")
     print("\nKalau tidak bisa memindai, pilih 'masukkan kunci penyiapan' dan ketik:")
-    print("  Nama akun : Server hermes")
+    print("  Nama akun : Dashboard Server")
     print("  Kunci     : " + " ".join(secret[i:i + 4] for i in range(0, len(secret), 4)))
     print("  Jenis     : berbasis waktu\n")
     for _ in range(3):

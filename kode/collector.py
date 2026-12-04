@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Dashboard Server · dibuat oleh Aboe-BZ32 (https://github.com/akhangga-trial/Dashboard-Server)
 """Pengumpul data dashboard server. Jalan sebagai root, hanya MEMBACA.
 
 Menulis /run/server-dash/status.json tiap beberapa detik. Layanan web

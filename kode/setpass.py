@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Dashboard Server · dibuat oleh Aboe-BZ32 (https://github.com/akhangga-trial/Dashboard-Server)
 """Membuat atau mengganti password login dashboard. Jalankan sebagai root."""
 import getpass
 import grp
