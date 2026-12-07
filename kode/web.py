@@ -52,7 +52,18 @@ PROXIES = {
     "/openclaw": {"addr": ("127.0.0.1", int(os.environ.get("SD_OPENCLAW_PORT", "18789"))),
                   "strip": False, "name": "OpenClaw Control", "unit": "openclaw-gateway",
                   "frame": None},
+    # Terminal sesi Claude Code (ttyd -> tmux "telegram"), lewat soket Unix yang hanya bisa dicapai
+    # user claude dan srvdash. Butuh login kedua (lihat TERM_* di bawah).
+    "/claude-term": {"unix": os.environ.get("SD_TERM_SOCK", "/run/claude-term/ttyd.sock"),
+                     "strip": False, "name": "Terminal Claude", "unit": "claude-term",
+                     "frame": None, "term": True},
 }
+# Login kedua untuk Terminal Claude: akun terdaftar (nama, password, kode autentikator sendiri),
+# dibuat root dengan `claude-term-user add NAMA`. Sesi terminal terikat ke sesi dashboard.
+TERM_USERS = os.path.join(CONF, "claude-term.json")
+TERM_TTL = 4 * 3600
+term_sessions = {}  # token -> (kedaluwarsa, nama, token sesi dashboard)
+term_last_step = {}  # nama -> langkah TOTP terakhir yang dipakai
 PROXY_MAX_BODY = 64 * 1024 * 1024
 # Header yang tidak diteruskan ke Hermes (diganti atau memang per-sambungan).
 DROP_REQ = {"host", "connection", "keep-alive", "proxy-authorization", "proxy-connection", "te",
@@ -127,6 +138,54 @@ def check_totp(secret, code, now):
     except Exception:
         return False
     return False
+
+
+def term_check(name, pw, code, now):
+    """Periksa akun Terminal Claude. Kembalikan nama akun bila cocok."""
+    try:
+        with open(TERM_USERS) as f:
+            users = json.load(f).get("users", {})
+    except (OSError, ValueError):
+        return None
+    u = users.get(name) if isinstance(name, str) else None
+    if not u:
+        hashlib.pbkdf2_hmac("sha256", b"x", b"saltsaltsaltsalt", 300000)  # samakan waktu jawab
+        return None
+    try:
+        algo, iters, salt, digest = u["pw"].split("$")
+        calc = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(iters))
+        if algo != "pbkdf2_sha256" or not hmac.compare_digest(calc.hex(), digest):
+            return None
+        code = "".join(c for c in code if c.isdigit())
+        step = int(now) // 30
+        for st in (step - 1, step, step + 1):
+            if len(code) == 6 and hmac.compare_digest(totp_code(u["totp"], st), code):
+                with lock:
+                    if st <= term_last_step.get(name, 0):
+                        return None
+                    term_last_step[name] = st
+                return name
+    except Exception:
+        return None
+    return None
+
+
+TERM_LOGIN = """<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Terminal Claude</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#041c1c;color:#ffe6cb;
+font:15px system-ui,-apple-system,"Segoe UI",sans-serif}form{width:min(340px,90vw);background:rgba(6,38,38,.9);border:1px solid #2c4a4a;
+border-radius:12px;padding:22px}h1{font-size:18px;margin:0 0 6px}p{font-size:13px;color:#c9b8a5;margin:0 0 14px;line-height:1.45}
+label{display:block;font-size:12px;margin:10px 0 4px;color:#c9b8a5}input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;
+border:1px solid #2c4a4a;background:#021212;color:#ffe6cb;font-size:15px}button{margin-top:16px;width:100%;padding:11px;border:0;border-radius:8px;
+background:#ffe6cb;color:#041c1c;font-weight:700;font-size:15px}.e{color:#ff6b6b;font-size:13px;margin-top:10px}a{color:#c9b8a5;font-size:13px}</style></head>
+<body><form method="post" action="/claude-term-login"><h1>Terminal Claude</h1>
+<p>Login kedua, khusus akun yang terdaftar. Siapa pun yang masuk bisa memberi perintah ke Claude di server.</p>
+<label for="n">Nama</label><input id="n" name="name" autocomplete="username" required autofocus>
+<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+<label for="c">Kode autentikator (Terminal Claude)</label><input id="c" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+<button type="submit">Masuk</button>__MSG__<p style="margin-top:14px"><a href="/">← kembali ke dashboard</a></p></form></body></html>"""
+TERM_MSG = {"1": "Nama, password, atau kode salah.", "2": "Terlalu banyak percobaan. Tunggu 15 menit.",
+            "3": "Belum ada akun terdaftar. Root perlu menjalankan: claude-term-user add NAMA"}
 
 
 def locked(ip, now):
@@ -251,6 +310,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
             sessions.pop(tok, None)
         return None
 
+    def term_token(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "sd_term":
+                return v
+        return None
+
+    def term_session(self):
+        """Sesi Terminal Claude yang masih berlaku dan milik sesi dashboard yang sama."""
+        tok, dash = self.term_token(), self.token()
+        if not tok or not dash:
+            return None
+        now = time.time()
+        with lock:
+            t = term_sessions.get(tok)
+            if t and t[0] > now and hmac.compare_digest(t[2], dash):
+                pass
+            else:
+                term_sessions.pop(tok, None)
+                return None
+        try:  # akun yang sudah dihapus langsung kehilangan aksesnya
+            with open(TERM_USERS) as f:
+                if t[1] in json.load(f).get("users", {}):
+                    return t
+        except (OSError, ValueError):
+            pass
+        with lock:
+            term_sessions.pop(tok, None)
+        return None
+
     def same_origin(self):
         site = self.headers.get("Sec-Fetch-Site")
         if site:
@@ -364,7 +453,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def proxy(self, prefix):
         """Teruskan satu permintaan ke dashboard di belakang `prefix`, lalu tutup sambungan."""
         cfg = PROXIES[prefix]
-        host = "%s:%d" % cfg["addr"]
+        host = "localhost" if "unix" in cfg else "%s:%d" % cfg["addr"]
         self.close_connection = True
         path = self.path.split("?", 1)[0]
         s = self.session()
@@ -376,6 +465,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_body(403, cfg["name"] + " hanya untuk login dengan kode HP. "
                                   "Pasang kode HP dengan server-dash-2fa, lalu keluar dan masuk lagi.",
                                   "text/plain; charset=utf-8")
+        if cfg.get("term") and not self.term_session():
+            if self.command == "GET" and self.headers.get("Sec-Fetch-Mode", "navigate") == "navigate":
+                return self.redirect("/claude-term-login")
+            return self.send_json(401, {"error": "login terminal"})
         upgrade = self.headers.get("Upgrade", "").lower() == "websocket"
         if path == prefix and not upgrade:
             return self.redirect(prefix + "/" + ("?" + self.path.split("?", 1)[1] if "?" in self.path else ""))
@@ -401,7 +494,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             lines.append("Origin: http://" + host)
         # Cookie sesi dashboard ini tidak ikut diteruskan.
         cookies = [c.strip() for c in self.headers.get("Cookie", "").split(";")
-                   if c.strip() and c.strip().partition("=")[0] != "sd_session"]
+                   if c.strip() and c.strip().partition("=")[0] not in ("sd_session", "sd_term")]
         if cookies:
             lines.append("Cookie: " + "; ".join(cookies))
         lines.append("Connection: Upgrade" if upgrade else "Connection: close")
@@ -410,7 +503,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         client = self.connection
         try:
-            back = socket.create_connection(cfg["addr"], timeout=10)
+            if "unix" in cfg:
+                back = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                back.settimeout(10)
+                back.connect(cfg["unix"])
+            else:
+                back = socket.create_connection(cfg["addr"], timeout=10)
         except OSError:
             return self.send_body(502, "%s tidak menjawab. Periksa layanan %s." % (cfg["name"], cfg["unit"]),
                                   "text/plain; charset=utf-8")
@@ -489,6 +587,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.redirect("/")
             page = read_file(os.path.join(BASE, "login.html"))
             return self.send_body(200, page or b"login.html tidak ada")
+        if path == "/claude-term-login":
+            s = self.session()
+            if not s:
+                return self.redirect("/login")
+            if not s[1]:
+                return self.send_body(403, "Terminal Claude hanya untuk login dashboard dengan kode HP.",
+                                      "text/plain; charset=utf-8")
+            if self.term_session():
+                return self.redirect("/claude-term/")
+            msg = TERM_MSG.get(q.get("e", ""))
+            return self.send_body(200, TERM_LOGIN.replace("__MSG__", '<div class="e">%s</div>' % msg if msg else ""))
         if path == "/api/status":
             if not self.session():
                 return self.send_json(401, {"error": "login"})
@@ -642,6 +751,42 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_json(404, {"error": "tidak ditemukan"})
             req["op"] = ops[path]
             return self.ctl_reply(req)
+
+        if path == "/claude-term-login":
+            s = self.session()
+            if not s or not s[1]:
+                return self.redirect("/login")
+            if not self.same_origin():
+                return self.send_body(400, b"Permintaan ditolak", "text/plain; charset=utf-8")
+            key = "term:" + ip
+            if locked(key, now):
+                print("login terminal ditolak (terkunci) dari", ip, flush=True)
+                return self.redirect("/claude-term-login?e=2")
+            if not os.path.exists(TERM_USERS):
+                return self.redirect("/claude-term-login?e=3")
+            form = urllib.parse.parse_qs(body)
+            name = term_check(form.get("name", [""])[0].strip(), form.get("password", [""])[0],
+                              form.get("code", [""])[0], now)
+            if not name:
+                time.sleep(0.7)
+                with lock:
+                    fails.setdefault(key, []).append(now)
+                print("login terminal gagal dari", ip, flush=True)
+                return self.redirect("/claude-term-login?e=1")
+            tok = secrets.token_urlsafe(32)
+            with lock:
+                fails.pop(key, None)
+                for k in [k for k, v in term_sessions.items() if v[0] < now]:
+                    del term_sessions[k]
+                term_sessions[tok] = (now + TERM_TTL, name, self.token())
+            print("login terminal berhasil:", name, "dari", ip, flush=True)
+            cookie = "sd_term=%s; Path=/; Max-Age=%d; HttpOnly; Secure; SameSite=Strict" % (tok, TERM_TTL)
+            return self.redirect("/claude-term/", [("Set-Cookie", cookie)])
+
+        if path == "/claude-term-logout":
+            with lock:
+                term_sessions.pop(self.term_token() or "", None)
+            return self.redirect("/", [("Set-Cookie", "sd_term=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")])
 
         if path == "/logout":
             tok = self.token()
