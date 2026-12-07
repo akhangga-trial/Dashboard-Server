@@ -635,6 +635,7 @@ function agentList(){
       if(g==='OpenClaw')subTools(box);
       if(g==='Hermes')teamTools(box);
     });
+    otherAgents(box);
     box.appendChild(h('p','note','Pilih agent untuk chat, mengganti model, melihat pemakaian token, mengganti nama, mengatur serah-tugas, dan mengubah kartu peran serta berkas aturannya.'));
     usageSummary(box);
   }).catch(function(e){
@@ -1477,6 +1478,41 @@ function tile(o){
 }
 
 
+/* Beri tugas lewat Papan Tugas (ruang kerja agent itu). */
+function taskBox(p,ws,main){
+  var w=h('div','wz');var hd=h('div','wzh');hd.appendChild(h('span','wzn','✎'));hd.appendChild(h('b',null,'Beri tugas ke '+main));w.appendChild(hd);
+  var ti=h('input');ti.type='text';ti.id=kid();ti.maxLength=200;ti.className='pin';w.appendChild(fieldBox('Judul',null,ti));
+  var bd=h('textarea');bd.id=kid();bd.rows=4;w.appendChild(fieldBox('Isi / perintah','Dibuat sebagai tiket di ruang kerja '+main+' dan langsung dikirim ke '+main+'.',bd));
+  var go=h('button','btn','Kirim ke '+main),m=h('span','msg'),r=h('div','bar');r.appendChild(go);r.appendChild(m);w.appendChild(r);
+  go.onclick=function(){if(!ti.value.trim()){m.className='msg err';m.textContent='Judul wajib diisi';return}go.disabled=true;m.className='msg';m.textContent='Mengirim…';
+    api('/api/papan/new',{ws:ws,title:ti.value,org:'',body:bd.value}).then(function(r){m.className='msg ok';m.textContent='Terkirim sebagai '+r.ticket.id+'. ';
+      var a=h('a',null,'Lihat tiket');a.href='#papan/'+r.ticket.id;a.onclick=function(e){e.preventDefault();PP.ws=ws;PP.open=r.ticket.id;showTab('papan')};m.appendChild(a);ti.value='';bd.value=''})
+      .catch(function(e){m.className='msg err';m.textContent=emsg(e)}).then(function(){go.disabled=false})};
+  p.appendChild(w);
+}
+/* Agent lain (Claude Code, agent CLI) di menu Agent: kartu + halaman detail. */
+function otherAgents(box){
+  var hd=h('h2',null,'Agent lain'),grid=h('div','agents');box.appendChild(hd);box.appendChild(grid);
+  grid.appendChild(h('p','note','Memuat…'));
+  Promise.all([api('/api/agent-rt').catch(function(){return {}}),api('/api/agent-cli').catch(function(){return {agents:{}}})]).then(function(r){
+    grid.textContent='';var list=[];
+    var c=r[0].claude;if(c&&c.installed)list.push({id:'claude',name:'🧭 Claude',run:c.telegram==='active',tags:['Claude Code','Koordinator','Telegram'],
+      tg:'Koordinator: ruang kerja sendiri di Papan Tugas, memberi tugas ke Himura, Flash, dan agent lain.'});
+    Object.keys(r[1].agents||{}).forEach(function(k){var a=r[1].agents[k];if(!a.installed)return;
+      list.push({id:k,name:a.main,run:a.login.ok,tags:[a.name,a.cfg.ws?'Ruang kerja papan':'Belum di papan',a.cfg.mode==='bebas'?'Izin bebas':'Izin aman'],
+        tg:(a.role||'').trim().split('\n')[0]||'Peran belum diisi.'})});
+    if(!list.length){grid.appendChild(h('p','note','Belum ada. Pasang dari Pemasangan → Agent.'));return}
+    list.forEach(function(a){var b=h('button','card agent');var top=h('div','top');top.appendChild(h('span','nm',a.name));top.appendChild(statePill(a.run));b.appendChild(top);
+      var tags=h('div');a.tags.forEach(function(t){tags.appendChild(h('span','tag',t))});b.appendChild(tags);b.appendChild(h('div','tg',a.tg));
+      b.onclick=function(){otherAgentDetail(a.id)};grid.appendChild(b)});
+  });
+}
+function otherAgentDetail(id){
+  clearTimeout(workTimer);clearTimeout(logTimer);setView('agents');
+  var box=$('vAgents');box.textContent='';history.replaceState(null,'','#agent/lain/'+id);
+  var back=h('button','back','← Semua agent');back.onclick=function(){history.replaceState(null,'','#agent');agentList()};box.appendChild(back);
+  agentSection(box,id);
+}
 /* ---------- Pemasangan → Agent: agent yang berjalan di server ---------- */
 var AGENTS=[
   {id:'claude',name:'Claude Code',desc:'Koordinator: punya ruang kerja sendiri di Papan Tugas dan bisa memberi tugas ke Himura, Flash, dan agent lain.'},
@@ -1487,8 +1523,8 @@ var AGENTS=[
   {id:'opencode',name:'OpenCode',desc:'Agent sumber terbuka, bisa dengan model gratis.',cli:1},
   {id:'antigravity',name:'Antigravity',desc:'CLI resmi Google (agy).',soon:1},
   {id:'muse',name:'Muse',desc:'Muse dari Meta. Menunggu tersedia resmi di Indonesia.',soon:2}];
-function agentSection(box){
-  var grid=h('div','tiles'),panel=h('div'),open=null,rt=null,cli=null;box.appendChild(grid);box.appendChild(panel);
+function agentSection(box,only){
+  var grid=h('div','tiles'),panel=h('div'),open=only||null,rt=null,cli=null;box.appendChild(grid);box.appendChild(panel);if(only)grid.hidden=true;
   function draw(){
     grid.textContent='';
     AGENTS.forEach(function(a){
@@ -1531,6 +1567,7 @@ function agentSection(box){
         .catch(function(e){m.className='msg err';m.textContent=emsg(e)}).then(function(){rs.disabled=false})};
     ref.onclick=function(){load(true)};
     [pb,ref,rs,m].forEach(function(e){bar.appendChild(e)});p.appendChild(bar);
+    taskBox(p,'claude','Claude');
     p.appendChild(h('p','note','Kabar papan untuk Claude dikirim ke Telegram Anda lewat bot Hermes dan disimpan di kotak masuk Claude; balas "cek papan" ke Claude untuk menindaklanjutinya. Claude memakai perintah `papan` di server: `papan kotak` untuk kabar baru, `papan --ruang lembaga buat "…"` untuk memberi tugas ke Himura, `--ruang coreshare` untuk Flash. Langkah persetujuan tetap hanya bisa dilewati Anda.'));
   }
   function load(fresh){api('/api/agent-rt'+(fresh?'?fresh=1':'')).then(function(d){rt=d;draw()}).catch(function(e){rt={claude:{installed:false}};draw();panel.appendChild(h('p','msg err',emsg(e)))})}
@@ -1596,6 +1633,7 @@ function agentSection(box){
       api('/api/agent-cli/test',{id:id}).then(function(r){to.hidden=false;to.textContent=r.out||'(kosong)';m6.className='msg '+(r.rc===0?'ok':'err');m6.textContent=r.rc===0?'Berhasil':'Gagal (kode '+r.rc+')'})
         .catch(function(e){m6.className='msg err';m6.textContent=emsg(e)}).then(function(){tb.disabled=false})};
     step(6,'Uji',false,b6);
+    if(c.cfg.ws)taskBox(p,id,c.main);
     if(c.cfg.ws){var pb=h('a','btn sec','Buka ruang kerja '+c.main);pb.href='#papan';pb.onclick=function(e){e.preventDefault();PP.ws=id;PP.col='';showTab('papan')};p.appendChild(pb)}
   }
   draw();load(false);loadCli();
@@ -2484,6 +2522,7 @@ function papanNew(){
   if(hv){showTab(hv);return}
   var m=location.hash.match(/^#agent(?:\/([a-z]+)\/([a-z0-9_-]+))?$/);
   if(!m)return;
+  if(m[1]==='lain'){otherAgentDetail(m[2]);return}
   if(m[1])agentDetail({system:m[1],id:m[2]});else showTab('agents');
 })();
 </script>
