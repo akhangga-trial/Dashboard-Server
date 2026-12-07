@@ -38,7 +38,7 @@ MAX_JSON = 700 * 1024
 PAPAN_FILES = os.environ.get("SD_PAPAN_FILES", "/var/lib/server-dash-papan/files")
 PAPAN_UPLOAD = os.environ.get("SD_PAPAN_UPLOAD", "/var/lib/server-dash-papan/upload")
 UPLOAD_MAX = 500 * 1024 * 1024
-PAPAN_ID = re.compile(r"^[LC]-[0-9]{1,6}$")
+PAPAN_ID = re.compile(r"^[A-Z]-[0-9]{1,6}$")
 
 # Dashboard bawaan Hermes dan OpenClaw Control (keduanya hanya di 127.0.0.1)
 # diteruskan di bawah /hermes/ dan /openclaw/, hanya untuk sesi yang masuk dengan
@@ -573,6 +573,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply({"op": "papan_get", "id": q.get("id")})
             return
+        if path == "/api/agent-rt":
+            if self.need_ctl():
+                self.ctl_reply({"op": "agent_rt", "fresh": q.get("fresh") == "1"})
+            return
         if path == "/api/papan/file":
             if self.need_ctl():
                 self.papan_file(q)
@@ -632,6 +636,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/login/cancel": "login_cancel", "/api/mcp/add": "mcp_add", "/api/mcp/login": "mcp_login",
                    "/api/papan/new": "papan_new", "/api/papan/decide": "papan_decide",
                    "/api/papan/note": "papan_note", "/api/papan/archive": "papan_archive",
+                   "/api/agent-rt/restart": "agent_rt_restart",
                    "/api/mcp/test": "mcp_test", "/api/mcp/toggle": "mcp_toggle", "/api/mcp/remove": "mcp_remove"}
             if path not in ops:
                 return self.send_json(404, {"error": "tidak ditemukan"})

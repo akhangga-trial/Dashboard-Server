@@ -4,9 +4,13 @@
 
 Dipakai oleh agentd (root). Dua pintu masuk:
 - dashboard (soket kendali agentd): melihat papan, menyetujui, meminta revisi, membuat tugas, mengunggah berkas;
-- agent (soket papan, dibuka untuk user openclaw dan hermes saja; identitas dari SO_PEERCRED):
+- agent (soket papan; identitas dari SO_PEERCRED, hanya user agent yang punya ruang kerja di WS):
   perintah `papan` di server. Agent hanya melihat dan mengubah ruang kerjanya sendiri,
   dan tidak bisa melewati langkah persetujuan kecuali mencatat keputusan pemilik dari Telegram.
+  Ruang kerja koordinator (`boss`, misalnya Claude) boleh membuat tiket, menulis catatan,
+  melampirkan berkas, dan mencatat keputusan pemilik di ruang kerja agent lain (`papan --ruang X`),
+  tetapi tidak memajukan atau menutup langkah agent itu. Kabar tiket kirimannya kembali ke kotak
+  masuk koordinator.
 
 Data: /var/lib/server-dash/papan.json. Lampiran: /var/lib/server-dash-papan/files/<tiket>/<nama>
 (dibaca langsung oleh layanan web untuk diunduh). Berkas agent disalin SEBAGAI user agent,
@@ -43,7 +47,7 @@ TITLE_MAX = 200
 LOG_KEEP = 200
 DEBOUNCE = 20  # detik: beberapa perubahan berdekatan dikirim sebagai satu pesan
 
-ID_RE = re.compile(r"^[LC]-[0-9]{1,6}$")
+ID_RE = re.compile(r"^[A-Z]-[0-9]{1,6}$")
 FNAME_RE = re.compile(r"[^A-Za-z0-9._ ()-]+")
 
 # Alur per ruang kerja: (nama langkah, pelaksana, jenis). Jenis 0 = dikerjakan agent,
@@ -66,7 +70,18 @@ WS = {
                  ["QC + lapor ke Flash", "Koko", 0], ["Setujui tayang", OWNER, 1],
                  ["Unggah ke YouTube + pantau 7 hari", "Flash", 0]],
     },
+    # Koordinator: Claude Code di user `claude`. Tanpa alur; boleh memberi tugas ke ruang kerja lain.
+    # Pesan untuk Claude ditaruh di kotak masuknya (op `inbox`, perintah `papan kotak`), lalu pemilik
+    # diberi tahu lewat bot Telegram Hermes. Kabar ini tidak diketikkan otomatis ke sesi Claude:
+    # pemilik yang memutuskan kapan menyuruh Claude memeriksanya.
+    "claude": {
+        "label": "Claude · Koordinator", "icon": "🧭", "system": "claude", "user": "claude", "agent": None,
+        "main": "Claude", "prefix": "K", "orgs": ["UMUM", "SERVER", "DASHBOARD"],
+        "team": "Himura, Flash, agent lain", "boss": True, "flow": [],
+    },
 }
+RUNTIME = {"openclaw": "OpenClaw", "hermes": "Hermes", "claude": "Claude Code"}
+INBOX_KEEP = 200
 STATUSES = ("antre", "kerja", "tunggu", "selesai", "batal")
 
 lock = threading.Lock()
@@ -117,6 +132,16 @@ def log(t, by, msg, kind=""):
     t["log"].append({"t": time.time(), "by": by, "text": msg[:2000], "k": kind})
     del t["log"][:-LOG_KEEP]
     t["updated"] = time.time()
+    # Tiket kiriman koordinator: kabarkan gerakannya kembali ke kotak masuk koordinator.
+    org = t.get("origin")
+    if org in WS and org != t["ws"] and by != WS[org]["main"] and kind != "new":
+        queue("agent", org, "%s \"%s\" (%s) · %s: %s" % (t["id"], t["title"], WS[t["ws"]]["main"], by, msg[:600]))
+
+
+def inbox_put(ws, line):
+    box = load().setdefault("inbox", {}).setdefault(ws, [])
+    box.append({"t": time.time(), "text": line})
+    del box[:-INBOX_KEEP]
 
 
 def step_info(t):
@@ -247,7 +272,7 @@ def finish_file(t, path, name, by):
     return f
 
 
-def copy_from_agent(t, user, src):
+def copy_from_agent(t, user, src, by):
     """Salin berkas agent ke lampiran tiket. Dibaca oleh proses yang berjalan sebagai user agent."""
     if not isinstance(src, str) or not os.path.isabs(src):
         raise Err("path berkas harus absolut")
@@ -273,8 +298,8 @@ def copy_from_agent(t, user, src):
     if not ok or rc != 0:
         os.unlink(dest)
         raise Err("berkas terlalu besar (maks 500 MB)" if not ok else "berkas %s tidak bisa dibaca" % src)
-    f = finish_file(t, dest, name, WS[t["ws"]]["main"])
-    f["local"] = src
+    f = finish_file(t, dest, name, by)
+    f["local"] = src if user == WS[t["ws"]]["user"] else ""
     return f
 
 
@@ -330,8 +355,18 @@ def need_owner(t):
     queue("owner", t["ws"], line)
 
 
+def tg_hermes(msg):
+    r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes send -t telegram -q -f -"],
+                       input=msg.encode(), capture_output=True, timeout=120)
+    print("papan: pesan Telegram (bot Hermes) kode %d" % r.returncode, flush=True)
+
+
 def send_owner(ws, lines):
     w = WS[ws]
+    if w["system"] == "claude":
+        tg_hermes("🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard, atau balas ke Claude." %
+                  (w["label"], len(lines), "\n".join(lines)))
+        return
     msg = ("🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard, atau balas ke %s, "
            "misalnya \"setuju %s\" atau \"revisi %s: alasannya\"." %
            (w["label"], len(lines), "\n".join(lines), w["main"], lines[0].split()[1], lines[0].split()[1]))
@@ -354,7 +389,14 @@ def tell_agent(t, line):
 
 def send_agent(ws, lines):
     w = WS[ws]
-    msg = ("[Papan Tugas · %s] Kabar dari %s lewat dashboard:\n%s\n\n"
+    if w["system"] == "claude":
+        with lock:
+            for ln in lines:
+                inbox_put(ws, ln)
+            save()
+        tg_hermes("📬 Papan Tugas · kabar untuk Claude:\n%s\n\nBalas \"cek papan\" ke Claude kalau mau ditindaklanjuti." % "\n".join(lines))
+        return
+    msg = ("[Papan Tugas · %s] Kabar baru di papan (dari %s atau koordinator):\n%s\n\n"
            "Kerjakan sesuai alur papan (skill papan-tugas). Detail tiket: `papan lihat <nomor>`. "
            "Setelah langkahmu selesai, lampirkan hasilnya (`papan lampir <nomor> /path/berkas`) lalu "
            "`papan lanjut <nomor> \"ringkasan\"`. Tidak perlu meminta persetujuan lagi lewat Telegram: "
@@ -374,6 +416,7 @@ def send_agent(ws, lines):
 def public(t, full=False):
     d = {k: t[k] for k in ("id", "ws", "title", "org", "kind", "step", "status", "who", "question",
                            "created", "updated", "archived")}
+    d["origin"] = t.get("origin") or ""
     d["files"] = t["files"]
     if full:
         d["body"] = t["body"]
@@ -385,8 +428,8 @@ def public(t, full=False):
 
 def ws_public():
     return [{"id": k, "label": w["label"], "icon": w["icon"], "main": w["main"], "team": w["team"],
-             "runtime": "OpenClaw" if w["system"] == "openclaw" else "Hermes", "orgs": w["orgs"],
-             "flow": w["flow"]} for k, w in WS.items()]
+             "runtime": RUNTIME.get(w["system"], w["system"]), "orgs": w["orgs"],
+             "flow": w["flow"], "boss": bool(w.get("boss"))} for k, w in WS.items()]
 
 
 # ---------------------------------------------------------------- operasi dashboard
@@ -476,8 +519,8 @@ def op_papan_upload(req):
             at = copy_to_agent(t, dest, name)
             f["local"] = at or ""
             save()
-            if at:
-                tell_agent(t, "%s mengunggah %s. Salinannya: %s" % (OWNER, name, at))
+            tell_agent(t, "%s mengunggah %s. %s" % (OWNER, name, "Salinannya: " + at if at else
+                                                        "Salinannya hanya ada di dashboard."))
             return {"file": f, "ticket": public(t, True)}
     finally:
         os.unlink(src)
@@ -498,19 +541,43 @@ def agent_ws(uid):
     raise Err("user ini tidak punya ruang kerja di papan")
 
 
+def by_of(ws, req):
+    """Nama pelaku: koordinator yang bertindak di ruang kerja lain, atau agent utama ruang kerja itu."""
+    return req.get("_by") or WS[ws]["main"]
+
+
 def a_list(ws, req):
     every = bool(req.get("all"))
     rows = [public(t) for t in load()["tickets"] if t["ws"] == ws and not t["archived"]
             and (every or t["status"] not in ("selesai", "batal"))]
+    if req.get("_actor") == ws and WS[ws].get("boss"):
+        # koordinator juga melihat tiket kirimannya di ruang kerja lain
+        rows += [public(t) for t in load()["tickets"] if t.get("origin") == ws and t["ws"] != ws
+                 and not t["archived"] and (every or t["status"] not in ("selesai", "batal"))]
     return {"tickets": rows, "flow": WS[ws]["flow"]}
+
+
+def a_inbox(ws, req):
+    box = load().setdefault("inbox", {}).get(ws, [])
+    items = list(box)
+    if not req.get("peek"):
+        box.clear()
+    return {"items": items}
+
+
+def a_spaces(ws, req):
+    return {"workspaces": [{"id": k, "label": w["label"], "main": w["main"], "team": w["team"],
+                            "orgs": w["orgs"], "steps": len(w["flow"]), "runtime": RUNTIME.get(w["system"], "")}
+                           for k, w in WS.items()]}
 
 
 def a_show(ws, req):
     t = find(req.get("id"), ws)
     d = public(t, True)
+    flow = WS[t["ws"]]["flow"]
     # Agent tidak bisa membaca folder lampiran dashboard; tunjukkan salinan di home-nya.
     d["files"] = [dict(f, path=f.get("local") or "(hanya di dashboard)") for f in t["files"]]
-    return {"ticket": d, "flow": WS[ws]["flow"]}
+    return {"ticket": d, "flow": flow}
 
 
 def a_create(ws, req):
@@ -528,9 +595,12 @@ def a_create(ws, req):
             raise Err("langkah harus 1 sampai %d" % len(w["flow"]))
         kind = "alur"
     who = text(req.get("who"), 40, "pelaksana") or None
-    t = new_ticket(ws, title, check_org(ws, req.get("org")), text(req.get("body")), w["main"], kind, step, who)
+    t = new_ticket(ws, title, check_org(ws, req.get("org")), text(req.get("body")), by_of(ws, req), kind, step, who)
     if kind == "tugas":
         t["status"] = "kerja" if req.get("start", True) else "antre"
+    if req.get("_by"):
+        t["origin"] = req["_actor"]
+        tell_agent(t, "TUGAS BARU dari %s (koordinator). Isi: %s" % (req["_by"], t["body"][:1500] or "(lihat judul)"))
     return {"ticket": public(t)}
 
 
@@ -560,7 +630,9 @@ def a_update(ws, req):
         changed.append("status: " + st)
     if not changed:
         raise Err("tidak ada yang diubah")
-    log(t, w["main"], "Diubah: " + ", ".join(changed))
+    log(t, by_of(ws, req), "Diubah: " + ", ".join(changed))
+    if req.get("_by"):
+        tell_agent(t, "%s mengubah tiket: %s" % (req["_by"], ", ".join(changed)))
     return {"ticket": public(t)}
 
 
@@ -569,7 +641,11 @@ def a_note(ws, req):
     msg = text(req.get("text"), 4000, "catatan")
     if not msg:
         raise Err("catatan kosong")
-    log(t, text(req.get("by"), 40, "nama") or WS[ws]["main"], msg, "note")
+    if req.get("_by"):
+        log(t, req["_by"], msg, "note")
+        tell_agent(t, "CATATAN dari %s: %s" % (req["_by"], msg))
+    else:
+        log(t, text(req.get("by"), 40, "nama") or WS[ws]["main"], msg, "note")
     return {"ok": True}
 
 
@@ -607,13 +683,19 @@ def a_attach(ws, req):
     paths = req.get("paths")
     if not isinstance(paths, list) or not paths or len(paths) > 20:
         raise Err("sebutkan 1 sampai 20 berkas")
-    return {"files": [copy_from_agent(t, WS[ws]["user"], p) for p in paths]}
+    user = WS[req.get("_actor") or ws]["user"]
+    files = [copy_from_agent(t, user, p, by_of(ws, req)) for p in paths]
+    if req.get("_by"):
+        tell_agent(t, "%s melampirkan: %s (unduh dari dashboard)" % (req["_by"], ", ".join(f["name"] for f in files)))
+    return {"files": files}
 
 
 def a_decide(ws, req):
     t = find(req.get("id"), ws)
     line = decide(t, req.get("decision"), req.get("reason"),
-                  "%s (lewat Telegram, dicatat %s)" % (OWNER, WS[ws]["main"]))
+                  "%s (lewat Telegram, dicatat %s)" % (OWNER, by_of(ws, req)))
+    if req.get("_by"):
+        tell_agent(t, line)
     return {"result": line, "ticket": public(t)}
 
 
@@ -631,7 +713,11 @@ def a_done(ws, req):
 
 
 AGENT_OPS = {"list": a_list, "show": a_show, "create": a_create, "update": a_update, "note": a_note,
-             "next": a_next, "ask": a_ask, "attach": a_attach, "decide": a_decide, "done": a_done}
+             "next": a_next, "ask": a_ask, "attach": a_attach, "decide": a_decide, "done": a_done,
+             "inbox": a_inbox, "spaces": a_spaces}
+READ_OPS = {"list", "show", "spaces"}
+# Yang boleh dilakukan koordinator di ruang kerja agent lain (memajukan/menutup langkah tetap milik agent itu).
+BOSS_OPS = {"list", "show", "create", "update", "note", "attach", "decide"}
 
 
 class AgentHandler(socketserver.StreamRequestHandler):
@@ -645,12 +731,29 @@ class AgentHandler(socketserver.StreamRequestHandler):
             if not fn:
                 raise Err("perintah tidak dikenal")
             ws = agent_ws(uid)
+            for k in ("_by", "_actor"):
+                req.pop(k, None)
+            target = req.get("ws") or ws
+            if not req.get("ws") and WS[ws].get("boss") and isinstance(req.get("id"), str):
+                # koordinator: nomor tiket menentukan ruang kerjanya (L-3 → lembaga)
+                for k, w in WS.items():
+                    if req["id"].startswith(w["prefix"] + "-"):
+                        target = k
+            if target != ws:
+                if not WS[ws].get("boss"):
+                    raise Err("ruang kerja ini hanya boleh mengurus tiketnya sendiri")
+                if target not in WS:
+                    raise Err("ruang kerja tidak dikenal; pilih: %s" % ", ".join(WS))
+                if req.get("op") not in BOSS_OPS:
+                    raise Err("di ruang kerja %s, koordinator hanya boleh: %s" % (target, ", ".join(sorted(BOSS_OPS))))
+                req["_by"] = WS[ws]["main"]
+            req["_actor"] = ws
             with lock:
-                res = fn(ws, req)
-                if req.get("op") not in ("list", "show"):
+                res = fn(target, req)
+                if req.get("op") not in READ_OPS:
                     save()
-            if req.get("op") not in ("list", "show"):
-                print("papan: agent %s %s %s" % (ws, req.get("op"), req.get("id", "")), flush=True)
+            if req.get("op") not in READ_OPS and not (req.get("op") == "inbox" and not res.get("items")):
+                print("papan: agent %s→%s %s %s" % (ws, target, req.get("op"), req.get("id", "")), flush=True)
         except Err as e:
             res = {"error": str(e)}
         except (KeyError, ValueError) as e:

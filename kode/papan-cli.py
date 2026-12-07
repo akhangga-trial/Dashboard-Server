@@ -14,6 +14,13 @@
   papan putus NOMOR setuju|revisi|batal ["ALASAN"]
                                                catat keputusan pemilik yang ia kirim lewat Telegram
   papan selesai NOMOR ["RINGKASAN"]            tutup tiket
+
+Khusus koordinator (Claude):
+  papan ruang                                  daftar ruang kerja, agent utama, dan timnya
+  papan --ruang lembaga|coreshare|... PERINTAH  bertindak di ruang kerja agent lain
+                                               (daftar, lihat, buat, ubah, catat, lampir, putus)
+                                               nomor tiket L-/C- otomatis memilih ruang kerjanya
+  papan kotak [--intip]                        kabar baru untukmu (diambil lalu dikosongkan)
 """
 import json
 import socket
@@ -85,6 +92,8 @@ def body_of(v):
 def step_txt(t, flow):
     if t["kind"] != "alur":
         return "tugas"
+    if t["step"] >= len(flow):
+        return "langkah %d" % (t["step"] + 1)
     s = flow[t["step"]]
     return "langkah %d/%d %s" % (t["step"] + 1, len(flow), s[0])
 
@@ -99,7 +108,33 @@ def main():
     if not a or a[0] in ("-h", "--help", "bantuan"):
         print(__doc__.strip())
         return
+    ws = None
+    if "--ruang" in a:
+        i = a.index("--ruang")
+        if i + 1 >= len(a):
+            die("--ruang butuh nama ruang kerja")
+        ws = a[i + 1]
+        del a[i:i + 2]
+        if not a:
+            die("perintah apa? (lihat `papan bantuan`)")
+    global call
+    if ws:
+        base = call
+        call = lambda req: base(dict(req, ws=ws))
     cmd, rest = a[0], a[1:]
+    if cmd == "ruang":
+        for w in call({"op": "spaces"})["workspaces"]:
+            print("%-10s %-22s %s + %s · %s · alur %d langkah · lembaga: %s" % (
+                w["id"], w["label"], w["main"], w["team"], w["runtime"], w["steps"], ", ".join(w["orgs"])))
+        return
+    if cmd == "kotak":
+        _, kw = opts(rest, (), ("--intip",))
+        items = call({"op": "inbox", "peek": "--intip" in kw})["items"]
+        if not items:
+            print("(kotak masuk kosong)")
+        for e in items:
+            print("%s  %s" % (time.strftime("%d-%m %H:%M", time.localtime(e["t"])), e["text"]))
+        return
     if cmd == "daftar":
         _, kw = opts(rest, (), ("--semua",))
         r = call({"op": "list", "all": "--semua" in kw})

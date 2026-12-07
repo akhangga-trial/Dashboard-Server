@@ -3898,11 +3898,76 @@ OPS = {"oc_link": op_oc_link, "agents": op_agents, "agent": op_agent, "file_get"
        "conn_custom_toggle": op_conn_custom_toggle, "conn_custom_test": op_conn_custom_test, "login_poll": op_login_poll, "login_input": op_login_input,
        "login_callback": op_login_callback, "login_cancel": op_login_cancel, "mcp_add": op_mcp_add,
        "mcp_login": op_mcp_login, "mcp_test": op_mcp_test, "mcp_toggle": op_mcp_toggle, "mcp_remove": op_mcp_remove}
+
+# ---------------------------------------------------------------- agent lain: Claude Code
+# Claude Code berjalan sebagai user `claude`; sesi Telegram-nya di layanan claude-telegram (tmux).
+# Kabar Papan Tugas untuk Claude menunggu di kotak masuknya (`papan kotak`); pemilik diberi tahu di Telegram.
+CLAUDE_USER = os.environ.get("SD_CLAUDE_USER", "claude")
+CLAUDE_UNIT = "claude-telegram"
+claude_state = {"t": 0, "data": None}
+
+
+def claude_run(pw, args, timeout=25):
+    return subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, user=pw.pw_uid, group=pw.pw_gid,
+                          extra_groups=[], cwd="/", timeout=timeout,
+                          env={"PATH": pw.pw_dir + "/.local/bin:/usr/bin:/bin", "HOME": pw.pw_dir})
+
+
+def claude_build():
+    try:
+        pw = pwd.getpwnam(CLAUDE_USER)
+    except KeyError:
+        return {"installed": False}
+    exe = os.path.join(pw.pw_dir, ".local/bin/claude")
+    d = {"installed": os.path.exists(exe), "user": CLAUDE_USER, "version": "", "login": None}
+    if d["installed"]:
+        try:
+            r = claude_run(pw, [exe, "--version"])
+            d["version"] = (r.stdout.decode("utf-8", "replace").split() or [""])[0]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        try:
+            a = json.loads(claude_run(pw, [exe, "auth", "status"]).stdout.decode("utf-8", "replace"))
+            # email sengaja tidak diteruskan ke halaman
+            d["login"] = {"ok": bool(a.get("loggedIn")), "method": str(a.get("authMethod") or ""),
+                          "until": str(a.get("loginExpiresAt") or "")}
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            d["login"] = {"ok": os.path.exists(os.path.join(pw.pw_dir, ".claude/.credentials.json")),
+                          "method": "", "until": ""}
+    r = subprocess.run(["systemctl", "is-active", CLAUDE_UNIT], capture_output=True)
+    d["telegram"] = r.stdout.decode().strip() or "unknown"
+    with papan.lock:
+        b = papan.load()
+        d["inbox"] = len(b.get("inbox", {}).get("claude", []))
+        d["open"] = sum(1 for t in b["tickets"] if not t["archived"] and t["status"] not in ("selesai", "batal")
+                        and (t["ws"] == "claude" or t.get("origin") == "claude"))
+    d["t"] = time.time()
+    return d
+
+
+def op_agent_rt(req):
+    if req.get("fresh") or not claude_state["data"] or time.time() - claude_state["t"] > 60:
+        claude_state["data"], claude_state["t"] = claude_build(), time.time()
+    return {"claude": claude_state["data"]}
+
+
+def op_agent_rt_restart(req):
+    if req.get("id") != "claude":
+        raise Err("agent tidak dikenal")
+    r = subprocess.run(["systemctl", "restart", CLAUDE_UNIT], capture_output=True, timeout=60)
+    print("restart %s kode %d" % (CLAUDE_UNIT, r.returncode), flush=True)
+    if r.returncode != 0:
+        raise Err("gagal memulai ulang: " + r.stderr.decode("utf-8", "replace")[-300:])
+    claude_state["t"] = 0
+    return {"ok": True}
+
+
 OPS.update(papan.DASH_OPS)
+OPS.update({"agent_rt": op_agent_rt, "agent_rt_restart": op_agent_rt_restart})
 READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status", "usage", "model",
             "archives", "work", "sessions", "cron", "logs", "skills", "install_status",
             "install_job", "skill_search", "team", "team_file_get", "conn", "login_poll", "mcp_test",
-            "conn_custom_test"} | papan.DASH_READ
+            "conn_custom_test", "agent_rt"} | papan.DASH_READ
 
 
 class Handler(socketserver.StreamRequestHandler):
