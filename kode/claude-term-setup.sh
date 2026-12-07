@@ -27,7 +27,9 @@ Group=$CU
 # mencapai soketnya. User agent lain (openclaw, hermes) tidak bisa.
 RuntimeDirectory=claude-term
 RuntimeDirectoryMode=0750
-ExecStartPre=+/bin/chgrp srvdash /run/claude-term
+# ttyd membuat soketnya sendiri (claude:claude 0660); setelah ada, root memberi grup srvdash
+# pada folder dan soket supaya layanan web dashboard bisa tersambung.
+ExecStartPost=+/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/claude-term/ttyd.sock ] && break; sleep 0.5; done; chgrp srvdash /run/claude-term /run/claude-term/ttyd.sock'
 UMask=0000
 ExecStart=/usr/bin/ttyd -i /run/claude-term/ttyd.sock -b /claude-term -W -m 2 -P 20 \\
   -t "titleFixed=Terminal Claude" -t fontSize=14 -t disableLeaveAlert=true \\
@@ -41,7 +43,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now claude-term
+systemctl enable claude-term
+systemctl restart claude-term
 sleep 2
 systemctl is-active claude-term
 ls -la /run/claude-term
