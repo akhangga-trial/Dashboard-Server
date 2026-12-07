@@ -3962,12 +3962,269 @@ def op_agent_rt_restart(req):
     return {"ok": True}
 
 
+
+# ---------------------------------------------------------------- agent CLI tambahan (Codex, Gemini, OpenCode)
+# Daftar resep di installer.AGENT_CLI. Pengaturan per agent (peran, batasan, model, ruang kerja papan)
+# di AGENTS_REG. Semua perintah agent dijalankan SEBAGAI user agent itu, di ~/kerja.
+AGENTS_REG = os.environ.get("SD_AGENTS", "/var/lib/server-dash/agents.json")
+CLI_TIMEOUT = 20 * 60
+CLI_OUT_MAX = 6000
+cli_busy = {}  # id -> waktu mulai (satu tugas per agent pada satu waktu)
+cli_lock = threading.Lock()
+PAPAN_GUIDE = """
+## Papan Tugas (Dashboard Server)
+Tugasmu datang dari Papan Tugas. Pemilik server adalah %(owner)s; koordinatormu Claude.
+- `papan daftar` dan `papan lihat NOMOR`: tiket di ruang kerjamu.
+- `papan catat NOMOR "teks"`: laporan singkat; `papan lampir NOMOR /path/berkas`: lampirkan hasil.
+- `papan minta NOMOR "pertanyaan"`: minta persetujuan %(owner)s; `papan selesai NOMOR "ringkasan"`: tutup tiket.
+Kalau perintah `papan` tidak bisa dipakai, cukup tulis hasil akhirmu dengan jelas: dashboard
+menyalinnya ke tiket sebagai catatan. Jangan meminta atau menyimpan password, token, atau API key.
+"""
+
+
+def reg_load():
+    try:
+        with open(AGENTS_REG) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def reg_save(d):
+    tmp = AGENTS_REG + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, AGENTS_REG)
+
+
+def cli_def(aid):
+    a = installer.AGENT_CLI.get(aid)
+    if not a:
+        raise Err("agent tidak dikenal")
+    return a
+
+
+def cli_installed(a):
+    return os.path.exists(installer.agent_bin(a))
+
+
+def cli_writable(a):
+    """agentd baru bisa menulis ke home agent setelah drop-in ReadWritePaths berlaku."""
+    return os.access("/home/" + a["user"], os.W_OK)
+
+
+def cli_env_path(a):
+    return "/home/%s/.config/papan-agent.env" % a["user"]
+
+
+def cli_login_state(aid, a):
+    if not cli_installed(a):
+        return {"ok": False, "how": ""}
+    if aid == "opencode":
+        return {"ok": True, "how": "model gratis OpenCode Zen"}
+    env = read_file(a["user"], cli_env_path(a))
+    if aid == "gemini":
+        ok = "GEMINI_API_KEY=" in env
+        return {"ok": ok, "how": "API key" if ok else ""}
+    r = subprocess.run(["runuser", "-l", a["user"], "-c", "codex login status"], capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=30)
+    txt = (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+    return {"ok": r.returncode == 0 and "not logged" not in txt.lower(), "how": txt.splitlines()[0][:80] if txt else ""}
+
+
+def cli_shell(aid, a, cfg, msgfile, outfile):
+    """Perintah satu-kali (mode perintah) untuk agent ini. Pesan dibaca dari berkas, bukan argumen."""
+    model = cfg.get("model") or ""
+    if model and not re.match(r"^[A-Za-z0-9._:/@-]{1,80}$", model):
+        model = ""
+    free = cfg.get("mode") == "bebas"
+    pre = 'set -a; [ -f ~/.config/papan-agent.env ] && . ~/.config/papan-agent.env; set +a; cd ~/kerja || exit 90; '
+    if aid == "codex":
+        net = " -c sandbox_workspace_write.network_access=true" if cfg.get("net") else ""
+        sb = "workspace-write" if not free else "danger-full-access"
+        cmd = ("codex exec --skip-git-repo-check --color never -s %s%s%s -o %s - < %s > /dev/null" %
+               (sb, net, " -m " + shlex.quote(model) if model else "", outfile, msgfile))
+    elif aid == "gemini":
+        cmd = ("gemini -p '' -o text --skip-trust --approval-mode %s%s < %s > %s" %
+               ("yolo" if free else "auto_edit", " -m " + shlex.quote(model) if model else "", msgfile, outfile))
+    else:
+        cmd = ('opencode run -m %s%s "$(cat %s)" > %s' %
+               (shlex.quote(model or "opencode/big-pickle"), " --auto" if free else "", msgfile, outfile))
+    return pre + cmd
+
+
+def cli_run(aid, prompt, timeout=CLI_TIMEOUT):
+    """Jalankan satu tugas sebagai user agent. Kembalikan (kode, jawaban)."""
+    a = cli_def(aid)
+    cfg = reg_load().get(aid, {})
+    with cli_lock:
+        if aid in cli_busy:
+            raise Err("%s masih mengerjakan tugas lain" % a["main"])
+        cli_busy[aid] = time.time()
+    tag = "%d-%d" % (os.getpid(), int(time.time() * 1000))
+    msgfile, outfile = "~/.papan-in-%s.txt" % tag, "~/.papan-out-%s.txt" % tag
+    try:
+        r = subprocess.run(["runuser", "-l", a["user"], "-c", "umask 077; cat > %s" % msgfile],
+                           input=prompt.encode("utf-8"), capture_output=True, timeout=30)
+        if r.returncode != 0:
+            raise Err("tidak bisa menulis pesan untuk %s" % a["main"])
+        script = cli_shell(aid, a, cfg, msgfile, outfile) + "; rc=$?; cat %s 2>/dev/null; rm -f %s %s; exit $rc" % (
+            outfile, msgfile, outfile)
+        try:
+            r = subprocess.run(["runuser", "-l", a["user"], "-c", script], capture_output=True,
+                               stdin=subprocess.DEVNULL, timeout=timeout)
+            out = r.stdout.decode("utf-8", "replace")
+            if r.returncode != 0 and not out.strip():
+                out = r.stderr.decode("utf-8", "replace")
+            return r.returncode, clean_out(out).strip()[-CLI_OUT_MAX:]
+        except subprocess.TimeoutExpired:
+            subprocess.run(["pkill", "-u", a["user"], "-f", a["bin"]], capture_output=True)
+            return 124, "(waktu habis setelah %d menit)" % (timeout // 60)
+    finally:
+        with cli_lock:
+            cli_busy.pop(aid, None)
+
+
+def cli_deliver(ws, msg, lines):
+    """Pengantar papan untuk agent CLI: jalankan tugasnya, salin jawabannya ke tiket terkait."""
+    ids = sorted(set(re.findall(r"\b([A-Z]-[0-9]{1,6})\b", "\n".join(lines))))
+    def work():
+        try:
+            rc, out = cli_run(ws, msg)
+        except Err as e:
+            rc, out = 1, str(e)
+        print("papan: %s selesai kode %s" % (ws, rc), flush=True)
+        with papan.lock:
+            for tid in ids:
+                try:
+                    t = papan.find(tid, ws)
+                except Err:
+                    continue
+                papan.log(t, papan.WS[ws]["main"], ("Jawaban: " if rc == 0 else "Gagal (kode %s): " % rc) +
+                          (out[-3000:] or "(kosong)"), "note")
+            papan.save()
+    threading.Thread(target=work, daemon=True).start()
+
+
+def cli_ws_register():
+    """Daftarkan ruang kerja papan untuk agent CLI yang memintanya."""
+    reg = reg_load()
+    for aid, a in installer.AGENT_CLI.items():
+        if reg.get(aid, {}).get("ws") and cli_installed(a):
+            papan.WS[aid] = {"label": a["main"], "icon": a["icon"], "system": "cli", "user": a["user"],
+                             "agent": None, "main": a["main"], "prefix": a["prefix"], "orgs": ["UMUM"],
+                             "team": "", "flow": []}
+        elif papan.WS.get(aid, {}).get("system") == "cli":
+            papan.WS.pop(aid, None)
+
+
+def op_agent_cli(req):
+    reg = reg_load()
+    out = {}
+    for aid, a in installer.AGENT_CLI.items():
+        inst = cli_installed(a)
+        d = {"id": aid, "name": a["name"], "main": a["main"], "desc": a["desc"], "logins": a["logins"],
+             "net_ok": a["net"], "installed": inst, "ready": inst and cli_writable(a),
+             "version": tool_version(installer.TOOL["agent-" + aid]) if inst else "",
+             "cfg": reg.get(aid, {}), "busy": aid in cli_busy}
+        try:
+            d["login"] = cli_login_state(aid, a) if d["ready"] else {"ok": False, "how": ""}
+        except (OSError, subprocess.TimeoutExpired):
+            d["login"] = {"ok": False, "how": "tidak bisa diperiksa"}
+        if d["ready"]:
+            d["role"] = read_file(a["user"], "/home/%s/kerja/PERAN.md" % a["user"])
+        out[aid] = d
+    return {"agents": out}
+
+
+def op_agent_cli_login(req):
+    aid = req.get("id")
+    a = cli_def(aid)
+    if not cli_installed(a) or not cli_writable(a):
+        raise Err("pasang dulu %s" % a["name"])
+    method = req.get("method")
+    if method not in a["logins"] or method == "free":
+        raise Err("cara login ini tidak tersedia")
+    if method == "oauth":  # hanya Codex: login langganan ChatGPT dengan kode perangkat
+        return {"login": login_start(a["user"], "codex login --device-auth", "Login ChatGPT untuk Codex")}
+    key = req.get("key")
+    if not isinstance(key, str) or not re.match(r"^[A-Za-z0-9_.\-]{20,300}$", key.strip()):
+        raise Err("API key tidak sah")
+    key = key.strip()
+    if aid == "codex":
+        r = subprocess.run(["runuser", "-l", a["user"], "-c", "codex login --with-api-key"],
+                           input=key.encode(), capture_output=True, timeout=60)
+        if r.returncode != 0:
+            raise Err("login gagal: " + r.stderr.decode("utf-8", "replace")[-200:])
+    else:
+        env = read_file(a["user"], cli_env_path(a))
+        lines = [ln for ln in env.splitlines() if not ln.startswith("GEMINI_API_KEY=")]
+        lines.append("GEMINI_API_KEY=" + key)
+        write_file(a["user"], cli_env_path(a), "\n".join(lines) + "\n")
+        subprocess.run(["runuser", "-u", a["user"], "--", "chmod", "600", cli_env_path(a)], capture_output=True)
+    print("login %s dengan API key disimpan" % aid, flush=True)
+    return {"ok": True}
+
+
+def op_agent_cli_save(req):
+    aid = req.get("id")
+    a = cli_def(aid)
+    if not cli_installed(a) or not cli_writable(a):
+        raise Err("pasang dulu %s" % a["name"])
+    reg = reg_load()
+    cfg = dict(reg.get(aid, {}))
+    if "role" in req:
+        role = req.get("role")
+        if not isinstance(role, str) or len(role) > 20000:
+            raise Err("peran tidak sah")
+        role = role.replace("\r\n", "\n").strip()
+        write_file(a["user"], "/home/%s/kerja/PERAN.md" % a["user"], role + "\n")
+        body = "# %s\n\n%s\n%s" % (a["main"], role, PAPAN_GUIDE % {"owner": papan.OWNER})
+        # Codex dan OpenCode membaca AGENTS.md, Gemini CLI membaca GEMINI.md
+        for name in ("AGENTS.md", "GEMINI.md"):
+            write_file(a["user"], "/home/%s/kerja/%s" % (a["user"], name), body)
+    for k in ("ws", "net"):
+        if k in req:
+            cfg[k] = bool(req[k]) and (k != "net" or a["net"])
+    if "mode" in req:
+        if req["mode"] not in ("aman", "bebas"):
+            raise Err("batasan tidak sah")
+        cfg["mode"] = req["mode"]
+    if "model" in req:
+        m = req.get("model") or ""
+        if m and not re.match(r"^[A-Za-z0-9._:/@-]{1,80}$", m):
+            raise Err("nama model tidak sah")
+        cfg["model"] = m
+    cfg.setdefault("mode", "aman")
+    cfg["updated"] = time.time()
+    reg[aid] = cfg
+    reg_save(reg)
+    with papan.lock:
+        cli_ws_register()
+    return {"ok": True, "cfg": cfg}
+
+
+def op_agent_cli_test(req):
+    aid = req.get("id")
+    a = cli_def(aid)
+    if not cli_installed(a) or not cli_writable(a):
+        raise Err("pasang dulu %s" % a["name"])
+    rc, out = cli_run(aid, "Ini uji dari Dashboard Server. Jawab dalam satu kalimat bahasa Indonesia: "
+                           "siapa namamu (lihat AGENTS.md atau GEMINI.md) dan model apa yang kamu pakai. "
+                           "Jangan menjalankan perintah apa pun.", timeout=200)
+    return {"rc": rc, "out": out}
+
+
 OPS.update(papan.DASH_OPS)
 OPS.update({"agent_rt": op_agent_rt, "agent_rt_restart": op_agent_rt_restart})
+OPS.update({"agent_cli": op_agent_cli, "agent_cli_login": op_agent_cli_login, "agent_cli_save": op_agent_cli_save,
+            "agent_cli_test": op_agent_cli_test})
+papan.CLI_DELIVER = cli_deliver
 READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status", "usage", "model",
             "archives", "work", "sessions", "cron", "logs", "skills", "install_status",
             "install_job", "skill_search", "team", "team_file_get", "conn", "login_poll", "mcp_test",
-            "conn_custom_test", "agent_rt"} | papan.DASH_READ
+            "conn_custom_test", "agent_rt", "agent_cli"} | papan.DASH_READ
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -4006,6 +4263,8 @@ def main():
     os.chmod(SOCK, 0o660)
     os.makedirs(VERS, mode=0o700, exist_ok=True)
     papan.start()
+    with papan.lock:
+        cli_ws_register()
     # Panaskan data yang lambat dibuat supaya kunjungan pertama ke tab Agent tidak menunggu.
     def warm():
         for fn in (get_agents, oc_models, lambda: op_usage({}), lambda: op_work({}), lambda: op_conn({}),

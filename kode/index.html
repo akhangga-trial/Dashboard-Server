@@ -170,6 +170,7 @@ input[type=search],input[type=datetime-local]{font:inherit;color:inherit;backgro
 .job .jh{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 .job h3{font-size:17px;margin:0;overflow-wrap:anywhere}
 .kv{font-size:13px;color:var(--ink2);margin-top:6px}
+.wz{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-top:10px}.wz.done{border-color:rgba(84,190,140,.45)}.wzh{display:flex;gap:10px;align-items:center;margin-bottom:6px}.wzn{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--axis);font:600 12px var(--mono)}.wz.done .wzn{background:var(--good);color:#041c1c}
 .agkv{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;padding:6px 0;border-bottom:1px solid var(--border)}.agkv .muted{min-width:170px}.agkv .ok{color:var(--good-text)}.agkv .err{color:var(--crit)}
 .pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var(--ink2);background:var(--page);border:1px solid var(--grid);padding:8px 10px;max-height:9em;overflow:auto;margin-top:8px}
 .logbox{font:12px/1.5 var(--mono);background:var(--page);border:1px solid var(--border);max-height:72vh;overflow:auto}
@@ -1481,13 +1482,13 @@ var AGENTS=[
   {id:'claude',name:'Claude Code',desc:'Koordinator: punya ruang kerja sendiri di Papan Tugas dan bisa memberi tugas ke Himura, Flash, dan agent lain.'},
   {id:'openclaw',name:'OpenClaw',desc:'Himura dan timnya, ruang kerja 4 Lembaga.',link:'#agent'},
   {id:'hermes',name:'Hermes',desc:'Flash dan timnya, ruang kerja YouTube Coreshare.',link:'#agent'},
-  {id:'codex',name:'Codex CLI',desc:'Agent OpenAI (codex exec).',soon:1},
-  {id:'gemini',name:'Gemini CLI',desc:'Agent Google (gemini -p).',soon:1},
-  {id:'opencode',name:'OpenCode',desc:'Agent sumber terbuka (opencode run).',soon:1},
+  {id:'codex',name:'Codex CLI',desc:'Agent coding dari OpenAI.',cli:1},
+  {id:'gemini',name:'Gemini CLI',desc:'Agent dari Google.',cli:1},
+  {id:'opencode',name:'OpenCode',desc:'Agent sumber terbuka, bisa dengan model gratis.',cli:1},
   {id:'antigravity',name:'Antigravity',desc:'CLI resmi Google (agy).',soon:1},
   {id:'muse',name:'Muse',desc:'Muse dari Meta. Menunggu tersedia resmi di Indonesia.',soon:2}];
 function agentSection(box){
-  var grid=h('div','tiles'),panel=h('div'),open=null,rt=null;box.appendChild(grid);box.appendChild(panel);
+  var grid=h('div','tiles'),panel=h('div'),open=null,rt=null,cli=null;box.appendChild(grid);box.appendChild(panel);
   function draw(){
     grid.textContent='';
     AGENTS.forEach(function(a){
@@ -1496,6 +1497,10 @@ function agentSection(box){
         if(!c){o.sub='memeriksa…'}
         else if(!c.installed){o.st='off';o.stLabel='Belum terpasang';o.sub='belum terpasang'}
         else{var ok=c.login&&c.login.ok&&c.telegram==='active';o.st=ok?'on':'lock';o.stLabel=ok?'Berjalan':'Perlu dicek';o.sub=c.version?'v'+c.version:'terpasang'}}
+      else if(a.cli){var c2=cli&&cli[a.id];
+        if(!c2){o.sub='memeriksa…'}
+        else if(!c2.installed){o.st='off';o.stLabel='Belum terpasang';o.sub='belum terpasang'}
+        else{var ok2=c2.login.ok&&c2.cfg.ws;o.st=ok2?'on':'lock';o.stLabel=ok2?'Siap':'Lanjutkan penyiapan';o.sub=c2.version?'v'+c2.version:'terpasang'}}
       else if(a.soon){o.st='off';o.stLabel=a.soon===2?'Menunggu resmi':'Segera';o.badge=[a.soon===2?'menunggu':'segera','off']}
       else{o.st='on';o.stLabel='Terpasang';o.sub='terpasang'}
       var b=tile(o);b.setAttribute('aria-pressed',open===a.id?'true':'false');
@@ -1509,6 +1514,7 @@ function agentSection(box){
     var a=AGENTS.filter(function(x){return x.id===open})[0],p=h('div','panel');panel.appendChild(p);
     p.appendChild(h('h3',null,a.name));p.appendChild(h('p','desc',a.desc));
     if(a.link){var l=h('a','btn sec','Buka tab Agent');l.href=a.link;l.onclick=function(e){e.preventDefault();showTab('agents')};p.appendChild(l);return}
+    if(a.cli){cliWizard(p,a.id);return}
     if(a.soon){p.appendChild(h('p','note',a.soon===2?'Belum bisa dipasang: menunggu rilis resmi.':'Wizard pemasangan (Pasang → Login → Peran → Ruang kerja → Batasan → Uji) menyusul di putaran berikutnya.'));return}
     var c=rt&&rt.claude;if(!c){p.appendChild(h('p','note','Memeriksa…'));return}
     if(!c.installed){p.appendChild(h('p','msg err','Claude Code belum terpasang di user '+(c.user||'claude')+'.'));return}
@@ -1528,7 +1534,71 @@ function agentSection(box){
     p.appendChild(h('p','note','Kabar papan untuk Claude dikirim ke Telegram Anda lewat bot Hermes dan disimpan di kotak masuk Claude; balas "cek papan" ke Claude untuk menindaklanjutinya. Claude memakai perintah `papan` di server: `papan kotak` untuk kabar baru, `papan --ruang lembaga buat "…"` untuk memberi tugas ke Himura, `--ruang coreshare` untuk Flash. Langkah persetujuan tetap hanya bisa dilewati Anda.'));
   }
   function load(fresh){api('/api/agent-rt'+(fresh?'?fresh=1':'')).then(function(d){rt=d;draw()}).catch(function(e){rt={claude:{installed:false}};draw();panel.appendChild(h('p','msg err',emsg(e)))})}
-  draw();load(false);
+  function loadCli(){return api('/api/agent-cli').then(function(d){cli=d.agents;draw()}).catch(function(e){panel.appendChild(h('p','msg err',emsg(e)))})}
+  /* Wizard agent CLI: 1 Pasang, 2 Login, 3 Peran, 4 Ruang kerja, 5 Batasan, 6 Uji */
+  function cliWizard(p,id){
+    var c=cli&&cli[id];if(!c){p.appendChild(h('p','note','Memeriksa…'));return}
+    function step(no,title,done,body){var s=h('div','wz'+(done?' done':''));var hd=h('div','wzh');hd.appendChild(h('span','wzn',done?'✓':String(no)));hd.appendChild(h('b',null,title));s.appendChild(hd);s.appendChild(body);p.appendChild(s);return s}
+    // 1 Pasang
+    var b1=h('div');
+    if(c.installed&&c.ready){b1.appendChild(h('p','desc','Terpasang'+(c.version?' (v'+c.version+')':'')+' di user Linux "'+id+'", folder kerja /home/'+id+'/kerja.'))}
+    else if(c.installed){b1.appendChild(h('p','msg','Terpasang, menunggu layanan dashboard dimulai ulang… muat ulang sebentar lagi.'))}
+    else{b1.appendChild(h('p','desc','Membuat user Linux "'+id+'" dan memasang '+c.name+' lewat npm di home user itu. Butuh Node.js.'));
+      var ib=h('button','btn','Pasang '+c.name),im=h('span','msg'),io=h('pre','cmd');io.hidden=true;var r=h('div','bar');r.appendChild(ib);r.appendChild(im);b1.appendChild(r);b1.appendChild(io);
+      ib.onclick=function(){ib.disabled=true;im.className='msg';im.textContent='Memulai…';
+        api('/api/install',{kind:'tool',tool:'agent-'+id}).then(function(r){var jid=r.job.id;io.hidden=false;
+          (function tick(){api('/api/install/job?id='+encodeURIComponent(jid)).then(function(x){var j=x.job;io.textContent=j.log.length?j.log.join('\n'):'Menunggu keluaran…';io.scrollTop=io.scrollHeight;
+            if(j.state==='running'){im.textContent='Memasang…';setTimeout(tick,2000);return}
+            if(j.state==='ok'){im.className='msg ok';im.textContent='Selesai. Layanan dashboard dimulai ulang…';setTimeout(loadCli,6000)}
+            else{im.className='msg err';im.textContent='Gagal, lihat log.';ib.disabled=false}}).catch(function(){setTimeout(tick,4000)})})()})
+        .catch(function(e){im.className='msg err';im.textContent=emsg(e);ib.disabled=false})}}
+    step(1,'Pasang',c.installed&&c.ready,b1);
+    if(!(c.installed&&c.ready))return;
+    // 2 Login
+    var b2=h('div');
+    if(c.login.ok)b2.appendChild(h('p','desc','Siap: '+(c.login.how||'sudah login')));
+    if(c.logins.indexOf('oauth')>=0){var ob=h('button','btn'+(c.login.ok?' sec':''),'Login langganan ChatGPT'),lbox=h('div'),om=h('span','msg');var r2=h('div','bar');r2.appendChild(ob);r2.appendChild(om);b2.appendChild(r2);b2.appendChild(lbox);
+      ob.onclick=function(){ob.disabled=true;api('/api/agent-cli/login',{id:id,method:'oauth'}).then(function(r){loginPanel(lbox,r.login,function(l){if(l.rc===0)setTimeout(loadCli,800)})}).catch(function(e){om.className='msg err';om.textContent=emsg(e)}).then(function(){ob.disabled=false})};
+      b2.appendChild(h('p','hint','Buka tautan yang muncul, masukkan kodenya di halaman OpenAI, lalu tunggu sampai selesai.'))}
+    if(c.logins.indexOf('api')>=0){var ki=h('input');ki.type='password';ki.id=kid();ki.autocomplete='off';ki.placeholder=id==='gemini'?'API key Gemini (Google AI Studio)':'API key OpenAI';ki.style.maxWidth='420px';
+      var kb=h('button','btn sec','Simpan key'),km=h('span','msg'),r3=h('div','bar');r3.appendChild(ki);r3.appendChild(kb);r3.appendChild(km);
+      b2.appendChild(fieldBox('API key',"Disimpan di home user agent (hanya bisa dibaca agent itu), tidak ditampilkan lagi.",r3));
+      kb.onclick=function(){if(!ki.value.trim())return;kb.disabled=true;km.className='msg';km.textContent='Menyimpan…';
+        api('/api/agent-cli/login',{id:id,method:'api',key:ki.value}).then(function(){ki.value='';km.className='msg ok';km.textContent='Tersimpan';setTimeout(loadCli,500)}).catch(function(e){km.className='msg err';km.textContent=emsg(e)}).then(function(){kb.disabled=false})}}
+    if(c.logins.indexOf('free')>=0&&!c.login.ok)b2.appendChild(h('p','desc','Tidak perlu login: memakai model gratis OpenCode Zen.'));
+    step(2,'Login',c.login.ok,b2);
+    // 3 Peran
+    var b3=h('div'),ta=h('textarea');ta.rows=6;ta.id=kid();ta.value=c.role||'';ta.placeholder='Contoh: Kamu '+c.main+', asisten coding untuk Dashboard Server. Kerjakan hanya yang diminta di tiket, laporkan hasilnya singkat dalam bahasa Indonesia.';
+    b3.appendChild(fieldBox('Peran dan aturan kerja','Ditulis ke AGENTS.md/GEMINI.md di folder kerja, ditambah panduan Papan Tugas.',ta));
+    var mi=h('input');mi.type='text';mi.id=kid();mi.value=c.cfg.model||'';mi.placeholder=id==='opencode'?'opencode/big-pickle':'(bawaan)';mi.style.maxWidth='320px';
+    b3.appendChild(fieldBox('Model (opsional)',id==='opencode'?'Format penyedia/model. Bawaan: opencode/big-pickle (gratis).':'Kosongkan untuk model bawaan '+c.name+'.',mi));
+    var sb3=h('button','btn','Simpan peran'),m3=h('span','msg'),r4=h('div','bar');r4.appendChild(sb3);r4.appendChild(m3);b3.appendChild(r4);
+    sb3.onclick=function(){if(!ta.value.trim()){m3.className='msg err';m3.textContent='Tulis perannya dulu';return}sb3.disabled=true;
+      api('/api/agent-cli/save',{id:id,role:ta.value,model:mi.value.trim()}).then(function(){m3.className='msg ok';m3.textContent='Tersimpan';setTimeout(loadCli,300)}).catch(function(e){m3.className='msg err';m3.textContent=emsg(e)}).then(function(){sb3.disabled=false})};
+    step(3,'Peran',!!(c.role&&c.role.trim()),b3);
+    // 4 Ruang kerja
+    var b4=h('div');b4.appendChild(h('p','desc','Ruang kerja "'+c.main+'" di Papan Tugas. Tugas bisa diberikan oleh Anda atau Claude (koordinator); hasilnya dicatat di tiket. Persetujuan tetap hanya oleh Anda.'));
+    var wb=h('button','btn'+(c.cfg.ws?' sec':''),c.cfg.ws?'Lepas dari Papan Tugas':'Buat ruang kerja di Papan Tugas'),m4=h('span','msg'),r5=h('div','bar');r5.appendChild(wb);r5.appendChild(m4);b4.appendChild(r5);
+    wb.onclick=function(){wb.disabled=true;api('/api/agent-cli/save',{id:id,ws:!c.cfg.ws}).then(function(){setTimeout(loadCli,300)}).catch(function(e){m4.className='msg err';m4.textContent=emsg(e);wb.disabled=false})};
+    step(4,'Ruang kerja',!!c.cfg.ws,b4);
+    // 5 Batasan
+    var b5=h('div');
+    var ms=h('select');ms.id=kid();[['aman','Aman: hanya mengubah berkas di folder kerjanya'],['bebas','Bebas: boleh menjalankan perintah apa pun sebagai user '+id]].forEach(function(o){var op=h('option',null,o[1]);op.value=o[0];ms.appendChild(op)});ms.value=c.cfg.mode||'aman';
+    b5.appendChild(fieldBox('Izin',"Apa pun pilihannya, agent hanya punya hak user Linux \""+id+"\": tidak bisa membuka home Claude, Himura, atau Flash.",ms));
+    var nc=null;if(c.net_ok){nc=h('input');nc.type='checkbox';nc.id=kid();nc.checked=!!c.cfg.net;var nl=h('label',null,' Boleh akses internet saat menjalankan perintah');nl.htmlFor=nc.id;var nr=h('div','bar');nr.appendChild(nc);nr.appendChild(nl);b5.appendChild(nr)}
+    else b5.appendChild(h('p','hint','Akses internet untuk '+c.name+' tidak bisa dibatasi dari sini.'));
+    var sb5=h('button','btn sec','Simpan batasan'),m5=h('span','msg'),r6=h('div','bar');r6.appendChild(sb5);r6.appendChild(m5);b5.appendChild(r6);
+    sb5.onclick=function(){var body={id:id,mode:ms.value};if(nc)body.net=nc.checked;api('/api/agent-cli/save',body).then(function(){m5.className='msg ok';m5.textContent='Tersimpan';setTimeout(loadCli,300)}).catch(function(e){m5.className='msg err';m5.textContent=emsg(e)})};
+    step(5,'Batasan',!!c.cfg.mode,b5);
+    // 6 Uji
+    var b6=h('div'),tb=h('button','btn','Jalankan uji'),m6=h('span','msg'),to=h('pre','cmd');to.hidden=true;var r7=h('div','bar');r7.appendChild(tb);r7.appendChild(m6);b6.appendChild(r7);b6.appendChild(to);
+    tb.onclick=function(){tb.disabled=true;m6.className='msg';m6.textContent='Menjalankan… (bisa sampai 3 menit)';
+      api('/api/agent-cli/test',{id:id}).then(function(r){to.hidden=false;to.textContent=r.out||'(kosong)';m6.className='msg '+(r.rc===0?'ok':'err');m6.textContent=r.rc===0?'Berhasil':'Gagal (kode '+r.rc+')'})
+        .catch(function(e){m6.className='msg err';m6.textContent=emsg(e)}).then(function(){tb.disabled=false})};
+    step(6,'Uji',false,b6);
+    if(c.cfg.ws){var pb=h('a','btn sec','Buka ruang kerja '+c.main);pb.href='#papan';pb.onclick=function(e){e.preventDefault();PP.ws=id;PP.col='';showTab('papan')};p.appendChild(pb)}
+  }
+  draw();load(false);loadCli();
 }
 
 var pasangTimer=null;
@@ -1621,7 +1691,7 @@ function pasangView(){
   function drawTools(){
     toolsOut.textContent='';btns=btns.filter(function(b){return b.isConnected});
     acts=acts.filter(function(a){return !toolsOut.contains(a)&&a.isConnected});
-    var n=state.tools.filter(function(t){return t.installed}).length;cnt.textContent=n+' dari '+state.tools.length+' terpasang';
+    var all=state.tools.filter(function(t){return t.group!=='agent'}),n=all.filter(function(t){return t.installed}).length;cnt.textContent=n+' dari '+all.length+' terpasang';
     state.groups.forEach(function(g){
       var ts=state.tools.filter(function(t){return t.group===g[0]});if(!ts.length)return;
       toolsOut.appendChild(h('div','gh',g[1]));

@@ -80,7 +80,7 @@ WS = {
         "team": "Himura, Flash, agent lain", "boss": True, "flow": [],
     },
 }
-RUNTIME = {"openclaw": "OpenClaw", "hermes": "Hermes", "claude": "Claude Code"}
+RUNTIME = {"openclaw": "OpenClaw", "hermes": "Hermes", "claude": "Claude Code", "cli": "agent CLI"}
 INBOX_KEEP = 200
 STATUSES = ("antre", "kerja", "tunggu", "selesai", "batal")
 
@@ -368,7 +368,7 @@ def tg_hermes(msg):
 
 def send_owner(ws, lines):
     w = WS[ws]
-    if w["system"] == "claude":
+    if w["system"] in ("claude", "cli"):
         tg_hermes("🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard, atau balas ke Claude." %
                   (w["label"], len(lines), "\n".join(lines)))
         return
@@ -392,8 +392,19 @@ def tell_agent(t, line):
     queue("agent", t["ws"], "• %s \"%s\": %s" % (t["id"], t["title"], line))
 
 
+CLI_DELIVER = None  # diisi agentd: menjalankan agent CLI (Codex, Gemini, OpenCode) satu kali
+
+
 def send_agent(ws, lines):
-    w = WS[ws]
+    w = WS.get(ws)
+    if not w:
+        return
+    if w["system"] == "cli":
+        msg = ("[Papan Tugas] Kabar baru untukmu dari dashboard:\n%s\n\nKerjakan tugasnya di folder ini. "
+               "Pakai perintah `papan` bila bisa (lihat AGENTS.md); jawaban akhirmu disalin ke tiket." % "\n".join(lines))
+        if CLI_DELIVER:
+            CLI_DELIVER(ws, msg, lines)
+        return
     if w["system"] == "claude":
         with lock:
             for ln in lines:

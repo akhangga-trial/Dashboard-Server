@@ -212,6 +212,43 @@ TOOLS = [
                       "https://cli.github.com/packages stable main\" > /etc/apt/sources.list.d/github-cli.list && " + APT % "gh")],
      "next": ["sudo -iu hermes gh auth login"]},
 ]
+# Agent CLI tambahan (Pemasangan → Agent). Tiap agent punya user Linux sendiri, CLI-nya dipasang
+# lewat npm di ~/.local user itu (bukan global milik root), dan bekerja di ~/kerja.
+# agentd hanya boleh menulis ke home yang tercantum di ReadWritePaths unitnya, jadi pemasangan
+# menambah drop-in untuk home user baru lalu menyalakan ulang agentd.
+AGENT_CLI = {
+    "codex": {"name": "Codex CLI", "main": "Codex", "user": "codex", "pkg": "@openai/codex", "bin": "codex",
+              "prefix": "X", "icon": "🟢", "logins": ["oauth", "api"], "net": True,
+              "desc": "Agent coding dari OpenAI. Login langganan ChatGPT (kode perangkat) atau API key OpenAI."},
+    "gemini": {"name": "Gemini CLI", "main": "Gemini", "user": "gemini", "pkg": "@google/gemini-cli", "bin": "gemini",
+               "prefix": "G", "icon": "✨", "logins": ["api"], "net": False,
+               "desc": "Agent dari Google. Lewat dashboard hanya dengan API key Gemini (Google AI Studio)."},
+    "opencode": {"name": "OpenCode", "main": "OpenCode", "user": "opencode", "pkg": "opencode-ai", "bin": "opencode",
+                 "prefix": "O", "icon": "⌨️", "logins": ["free"], "net": False,
+                 "desc": "Agent sumber terbuka. Bisa langsung dipakai dengan model gratis OpenCode Zen tanpa login."},
+}
+AGENT_DROPIN = "/etc/systemd/system/server-dash-agentd.service.d"
+
+
+def agent_bin(a):
+    return "/home/%s/.local/bin/%s" % (a["user"], a["bin"])
+
+
+for _id, _a in AGENT_CLI.items():
+    _npm = (_a["user"], "mkdir -p ~/kerja ~/.config && npm install -g --prefix ~/.local --no-fund --no-audit "
+            "--loglevel=error %s" % _a["pkg"])
+    TOOLS.append({
+        "id": "agent-" + _id, "name": _a["name"], "group": "agent", "desc": _a["desc"],
+        "path": agent_bin(_a), "requires": ["node"],
+        # versi dibaca SEBAGAI user agent: biner di home agent tidak pernah dijalankan sebagai root
+        "ver": "runuser -u %s -- %s --version 2>/dev/null | grep -Eo '[0-9]+\\.[0-9]+\\.[0-9]+' | head -1" % (_a["user"], agent_bin(_a)),
+        "latest": "npm view %s version" % _a["pkg"],
+        "steps": [(None, ensure_user(_a["user"])), _npm,
+                  (None, "install -d -m 0755 %s && printf '[Service]\\nReadWritePaths=-/home/%s\\n' > %s/agent-%s.conf && "
+                         "systemctl daemon-reload" % (AGENT_DROPIN, _a["user"], AGENT_DROPIN, _a["user"])),
+                  (None, RESTART_AGENTD)],
+        "update": [_npm]})
+
 # Alat lama tanpa kelompok masuk "Dasar dan agent", kecuali FFmpeg (produksi konten).
 GROUPS = [("dasar", "Dasar dan agent"), ("konten", "Produksi konten"), ("data", "Data analis"),
           ("dokumen", "Dokumen"), ("penghubung", "Penghubung")]

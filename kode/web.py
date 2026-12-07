@@ -682,6 +682,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply({"op": "papan_get", "id": q.get("id")})
             return
+        if path == "/api/agent-cli":
+            if self.need_ctl():
+                self.ctl_reply({"op": "agent_cli"})
+            return
         if path == "/api/agent-rt":
             if self.need_ctl():
                 self.ctl_reply({"op": "agent_rt", "fresh": q.get("fresh") == "1"})
@@ -746,6 +750,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/papan/new": "papan_new", "/api/papan/decide": "papan_decide",
                    "/api/papan/note": "papan_note", "/api/papan/archive": "papan_archive",
                    "/api/agent-rt/restart": "agent_rt_restart",
+                   "/api/agent-cli/login": "agent_cli_login", "/api/agent-cli/save": "agent_cli_save",
+                   "/api/agent-cli/test": "agent_cli_test",
                    "/api/mcp/test": "mcp_test", "/api/mcp/toggle": "mcp_toggle", "/api/mcp/remove": "mcp_remove"}
             if path not in ops:
                 return self.send_json(404, {"error": "tidak ditemukan"})
