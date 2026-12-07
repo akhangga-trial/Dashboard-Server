@@ -1521,7 +1521,7 @@ var AGENTS=[
   {id:'codex',name:'Codex CLI',desc:'Agent coding dari OpenAI.',cli:1},
   {id:'gemini',name:'Gemini CLI',desc:'Agent dari Google.',cli:1},
   {id:'opencode',name:'OpenCode',desc:'Agent sumber terbuka, bisa dengan model gratis.',cli:1},
-  {id:'antigravity',name:'Antigravity',desc:'CLI resmi Google (agy).',soon:1},
+  {id:'antigravity',name:'Antigravity',desc:'CLI resmi Google (agy).',cli:1},
   {id:'muse',name:'Muse',desc:'Muse dari Meta. Menunggu tersedia resmi di Indonesia.',soon:2}];
 function agentSection(box,only){
   var grid=h('div','tiles'),panel=h('div'),open=only||null,rt=null,cli=null;box.appendChild(grid);box.appendChild(panel);if(only)grid.hidden=true;
@@ -1597,6 +1597,9 @@ function agentSection(box,only){
     if(c.logins.indexOf('oauth')>=0){var ob=h('button','btn'+(c.login.ok?' sec':''),'Login langganan ChatGPT'),lbox=h('div'),om=h('span','msg');var r2=h('div','bar');r2.appendChild(ob);r2.appendChild(om);b2.appendChild(r2);b2.appendChild(lbox);
       ob.onclick=function(){ob.disabled=true;api('/api/agent-cli/login',{id:id,method:'oauth'}).then(function(r){loginPanel(lbox,r.login,function(l){if(l.rc===0)setTimeout(loadCli,800)})}).catch(function(e){om.className='msg err';om.textContent=emsg(e)}).then(function(){ob.disabled=false})};
       b2.appendChild(h('p','hint','Buka tautan yang muncul, masukkan kodenya di halaman OpenAI, lalu tunggu sampai selesai.'))}
+    if(c.logins.indexOf('google')>=0){var gb=h('button','btn'+(c.login.ok?' sec':''),c.login.ok?'Login ulang akun Google':'Login akun Google'),gbox=h('div'),gm=h('span','msg');var rg=h('div','bar');rg.appendChild(gb);rg.appendChild(gm);b2.appendChild(rg);b2.appendChild(gbox);
+      gb.onclick=function(){gb.disabled=true;api('/api/agent-cli/login',{id:id,method:'google'}).then(function(r){loginPanel(gbox,r.login,function(){setTimeout(loadCli,800)})}).catch(function(e){gm.className='msg err';gm.textContent=emsg(e)}).then(function(){gb.disabled=false})};
+      b2.appendChild(h('p','hint','Klik tautan Google yang muncul, login, lalu salin kode dari halaman Antigravity dan tempel di kolom Jawaban. agy hanya menunggu 60 detik; kalau lewat, klik login lagi.'))}
     if(c.logins.indexOf('api')>=0){var ki=h('input');ki.type='password';ki.id=kid();ki.autocomplete='off';ki.placeholder=id==='gemini'?'API key Gemini (Google AI Studio)':'API key OpenAI';ki.style.maxWidth='420px';
       var kb=h('button','btn sec','Simpan key'),km=h('span','msg'),r3=h('div','bar');r3.appendChild(ki);r3.appendChild(kb);r3.appendChild(km);
       b2.appendChild(fieldBox('API key',"Disimpan di home user agent (hanya bisa dibaca agent itu), tidak ditampilkan lagi.",r3));

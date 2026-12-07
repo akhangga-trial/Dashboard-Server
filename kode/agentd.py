@@ -4023,6 +4023,10 @@ def cli_login_state(aid, a):
         return {"ok": False, "how": ""}
     if aid == "opencode":
         return {"ok": True, "how": "model gratis OpenCode Zen"}
+    if aid == "antigravity":
+        r = subprocess.run(["runuser", "-u", a["user"], "--", "test", "-s",
+                            "/home/%s/.gemini/antigravity-cli/antigravity-oauth-token" % a["user"]], capture_output=True)
+        return {"ok": r.returncode == 0, "how": "akun Google" if r.returncode == 0 else ""}
     env = read_file(a["user"], cli_env_path(a))
     if aid == "gemini":
         ok = "GEMINI_API_KEY=" in env
@@ -4048,6 +4052,10 @@ def cli_shell(aid, a, cfg, msgfile, outfile):
     elif aid == "gemini":
         cmd = ("gemini -p '' -o text --skip-trust --approval-mode %s%s < %s > %s" %
                ("yolo" if free else "auto_edit", " -m " + shlex.quote(model) if model else "", msgfile, outfile))
+    elif aid == "antigravity":
+        cmd = ('agy -p "$(cat %s)" %s%s > %s 2>&1' %
+               (msgfile, "--dangerously-skip-permissions" if free else "--mode accept-edits",
+                " --model " + shlex.quote(model) if model else "", outfile))
     else:
         cmd = ('opencode run -m %s%s "$(cat %s)" > %s' %
                (shlex.quote(model or "opencode/big-pickle"), " --auto" if free else "", msgfile, outfile))
@@ -4146,6 +4154,9 @@ def op_agent_cli_login(req):
     method = req.get("method")
     if method not in a["logins"] or method == "free":
         raise Err("cara login ini tidak tersedia")
+    if method == "google":  # Antigravity: tautan Google, lalu tempel kode (agy menunggu 60 detik)
+        return {"login": login_start(a["user"], 'cd ~/kerja && agy -p "Balas satu kalimat: login Antigravity berhasil."',
+                                     "Login Google untuk Antigravity")}
     if method == "oauth":  # hanya Codex: login langganan ChatGPT dengan kode perangkat
         return {"login": login_start(a["user"], "codex login --device-auth", "Login ChatGPT untuk Codex")}
     key = req.get("key")

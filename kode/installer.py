@@ -226,6 +226,11 @@ AGENT_CLI = {
     "opencode": {"name": "OpenCode", "main": "OpenCode", "user": "opencode", "pkg": "opencode-ai", "bin": "opencode",
                  "prefix": "O", "icon": "⌨️", "logins": ["free"], "net": False,
                  "desc": "Agent sumber terbuka. Bisa langsung dipakai dengan model gratis OpenCode Zen tanpa login."},
+    # CLI resmi Google, dipasang dengan skrip resminya (memeriksa SHA-512) ke ~/.local/bin user itu.
+    "antigravity": {"name": "Antigravity", "main": "Antigravity", "user": "antigravity", "bin": "agy",
+                    "script": "https://antigravity.google/cli/install.sh", "prefix": "A", "icon": "🪐",
+                    "logins": ["google"], "net": False,
+                    "desc": "CLI resmi Google Antigravity (agy). Login akun Google lewat tautan, lalu tempel kodenya."},
 }
 AGENT_DROPIN = "/etc/systemd/system/server-dash-agentd.service.d"
 
@@ -235,19 +240,23 @@ def agent_bin(a):
 
 
 for _id, _a in AGENT_CLI.items():
-    _npm = (_a["user"], "mkdir -p ~/kerja ~/.config && npm install -g --prefix ~/.local --no-fund --no-audit "
-            "--loglevel=error %s" % _a["pkg"])
+    if _a.get("pkg"):
+        _npm = (_a["user"], "mkdir -p ~/kerja ~/.config && npm install -g --prefix ~/.local --no-fund --no-audit "
+                "--loglevel=error %s" % _a["pkg"])
+    else:
+        _npm = (_a["user"], "mkdir -p ~/kerja ~/.config && curl -fsSL %s -o ~/.agent-install.sh && "
+                "bash ~/.agent-install.sh; rc=$?; rm -f ~/.agent-install.sh; exit $rc" % _a["script"])
     TOOLS.append({
         "id": "agent-" + _id, "name": _a["name"], "group": "agent", "desc": _a["desc"],
-        "path": agent_bin(_a), "requires": ["node"],
+        "path": agent_bin(_a), "requires": ["node"] if _a.get("pkg") else [], "needs": [] if _a.get("pkg") else ["curl"],
         # versi dibaca SEBAGAI user agent: biner di home agent tidak pernah dijalankan sebagai root
         "ver": "runuser -u %s -- %s --version 2>/dev/null | grep -Eo '[0-9]+\\.[0-9]+\\.[0-9]+' | head -1" % (_a["user"], agent_bin(_a)),
-        "latest": "npm view %s version" % _a["pkg"],
+        "latest": "npm view %s version" % _a["pkg"] if _a.get("pkg") else "",
         "steps": [(None, ensure_user(_a["user"])), _npm,
                   (None, "install -d -m 0755 %s && printf '[Service]\\nReadWritePaths=-/home/%s\\n' > %s/agent-%s.conf && "
                          "systemctl daemon-reload" % (AGENT_DROPIN, _a["user"], AGENT_DROPIN, _a["user"])),
                   (None, RESTART_AGENTD)],
-        "update": [_npm]})
+        "update": [_npm] if _a.get("pkg") else []})  # agy memperbarui dirinya sendiri
 
 # Alat lama tanpa kelompok masuk "Dasar dan agent", kecuali FFmpeg (produksi konten).
 GROUPS = [("dasar", "Dasar dan agent"), ("konten", "Produksi konten"), ("data", "Data analis"),
