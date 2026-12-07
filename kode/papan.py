@@ -355,8 +355,13 @@ def need_owner(t):
     queue("owner", t["ws"], line)
 
 
+def hermes_target():
+    # Hermes belum punya home channel Telegram; kirim langsung ke chat pemilik bila diketahui.
+    return "telegram:" + TG_CHAT if re.match(r"^-?[0-9]{3,20}$", TG_CHAT) else "telegram"
+
+
 def tg_hermes(msg):
-    r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes send -t telegram -q -f -"],
+    r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes send -t %s -q -f -" % hermes_target()],
                        input=msg.encode(), capture_output=True, timeout=120)
     print("papan: pesan Telegram (bot Hermes) kode %d" % r.returncode, flush=True)
 
@@ -371,7 +376,7 @@ def send_owner(ws, lines):
            "misalnya \"setuju %s\" atau \"revisi %s: alasannya\"." %
            (w["label"], len(lines), "\n".join(lines), w["main"], lines[0].split()[1], lines[0].split()[1]))
     if w["system"] == "hermes":
-        r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes send -t telegram -q -f -"],
+        r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes send -t %s -q -f -" % hermes_target()],
                            input=msg.encode(), capture_output=True, timeout=120)
     else:
         if not re.match(r"^-?[0-9]{3,20}$", TG_CHAT):
