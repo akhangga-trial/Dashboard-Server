@@ -23,6 +23,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import installer  # noqa: E402  daftar resep pemasangan
+import papan  # noqa: E402  Papan Tugas
 
 SOCK = os.environ.get("SD_SOCK", "/run/server-dash-ctl/ctl.sock")
 FILEOP = "/opt/server-dash/fileop.py"
@@ -70,6 +71,9 @@ send_sem = threading.BoundedSemaphore(2)  # paling banyak dua giliran bersamaan
 
 class Err(Exception):
     pass
+
+
+papan.Err = Err
 
 
 def run_as(user, args, data=None):
@@ -1045,6 +1049,8 @@ def model_targets(a):
         opts = [{"id": i, "name": n} for i, n in hermes_models()]
         ts = [{"target": t, "label": HERMES_KEYS[t][1], "current": hermes_get(HERMES_KEYS[t][0]),
                "options": list(opts)} for t in ("agent", "sub")]
+        ts.append({"target": "fallback", "label": "Model cadangan agent ini (dipakai kalau model utama kena limit)",
+                   "current": hm_fallback_model(), "options": [{"id": "", "name": "Tanpa cadangan"}] + list(opts)})
     for t in ts:
         if t["current"] and t["current"] not in [o["id"] for o in t["options"]]:
             t["options"].append({"id": t["current"], "name": t["current"]})
@@ -1055,16 +1061,40 @@ def op_model(req):
     return {"targets": model_targets(find(req))}
 
 
+def hm_fallback_chain():
+    """Rantai cadangan agent utama Hermes (fallback_providers paling atas), dibaca langsung dari config.yaml."""
+    try:
+        c = yaml.safe_load(read_file("hermes", HM_CONF) or "") or {}
+    except (yaml.YAMLError, Err):
+        raise Err("pengaturan Hermes tidak terbaca")
+    fb = c.get("fallback_providers") if isinstance(c, dict) else None
+    return [f for f in fb if isinstance(f, dict)] if isinstance(fb, list) else []
+
+
+def hm_fallback_model():
+    chain = hm_fallback_chain()
+    m = str(chain[0].get("model") or "") if chain else ""
+    return m if MODEL_RE.match(m) else ""
+
+
 def op_model_set(req):
     a = find(req)
     model, target = req.get("model"), req.get("target")
-    if not isinstance(model, str) or not MODEL_RE.match(model):
+    if not isinstance(model, str) or not (MODEL_RE.match(model) or (target == "fallback" and model == "")):
         raise Err("model tidak sah")
     cur = [t for t in model_targets(a) if t["target"] == target]
     if not cur or model not in [o["id"] for o in cur[0]["options"]]:
         raise Err("model tidak ada di daftar")
     with wlock:
-        if a["system"] == "openclaw":
+        if target == "fallback":
+            # Hermes membaca ulang fallback_providers dari disk pada giliran berikutnya; tidak perlu restart.
+            if model and model == hermes_get("model.default"):
+                raise Err("model cadangan harus berbeda dari model utama")
+            chain = [{"provider": hermes_provider(model), "model": model}] if model else []
+            r = hm_cli("hermes config set fallback_providers %s" % shlex.quote(json.dumps(chain)), timeout=60)
+            if r.returncode == 0 and hm_fallback_model() != model:
+                raise Err("pengaturan Hermes tidak berubah seperti yang diminta")
+        elif a["system"] == "openclaw":
             patch = json.dumps({"agents": {"entries": {a["id"]: {"model": model}}}})
             r = oc_cli("openclaw config patch --stdin", patch.encode("utf-8"), 120)
         else:
@@ -3269,7 +3299,9 @@ def op_conn_login(req):
             hid = p["plugin"]
         if not hid:
             raise Err("cara login ini tidak tersedia untuk Hermes")
-        script = "hermes auth add %s --type %s" % (hid, "oauth --no-browser" if method == "oauth" else "api-key")
+        # --label: tanpa ini Hermes bertanya "Label (optional…)" setelah key ditempel, dan login
+        # menggantung sampai waktu habis bila pemilik tidak tahu harus menjawab lagi.
+        script = "hermes auth add %s --type %s" % (hid, "oauth --no-browser" if method == "oauth" else "api-key --label dashboard")
         if hid == GEMINI_PLUGIN:
             script = "hermes auth add %s --no-browser" % hid
         label = "%s untuk Hermes (%s)" % (p["name"], "OAuth" if method == "oauth" else "API key")
@@ -3503,8 +3535,9 @@ def op_conn_custom_save(req):
     name, url, api, key, models, targets = custom_req(req)
     if name in custom_reserved():
         raise Err("nama itu dipakai penyedia bawaan")
-    if "openclaw" in targets and not models:
-        raise Err("OpenClaw butuh minimal satu nama model")
+    if not models:
+        # Tanpa nama model, koneksi tersimpan tapi tidak ada model yang muncul di pilihan agent.
+        raise Err("isi minimal satu nama model (klik Tes untuk melihat model yang tersedia)")
     hc, oc = hm_conf_full(), oc_conf()
     cur = next((c for c in custom_conns(hc, oc) if c["name"] == name), None)
     if req.get("new") and cur:
@@ -3865,10 +3898,11 @@ OPS = {"oc_link": op_oc_link, "agents": op_agents, "agent": op_agent, "file_get"
        "conn_custom_toggle": op_conn_custom_toggle, "conn_custom_test": op_conn_custom_test, "login_poll": op_login_poll, "login_input": op_login_input,
        "login_callback": op_login_callback, "login_cancel": op_login_cancel, "mcp_add": op_mcp_add,
        "mcp_login": op_mcp_login, "mcp_test": op_mcp_test, "mcp_toggle": op_mcp_toggle, "mcp_remove": op_mcp_remove}
+OPS.update(papan.DASH_OPS)
 READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status", "usage", "model",
             "archives", "work", "sessions", "cron", "logs", "skills", "install_status",
             "install_job", "skill_search", "team", "team_file_get", "conn", "login_poll", "mcp_test",
-            "conn_custom_test"}
+            "conn_custom_test"} | papan.DASH_READ
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -3906,6 +3940,7 @@ def main():
     srv = Server(SOCK, Handler)
     os.chmod(SOCK, 0o660)
     os.makedirs(VERS, mode=0o700, exist_ok=True)
+    papan.start()
     # Panaskan data yang lambat dibuat supaya kunjungan pertama ke tab Agent tidak menunggu.
     def warm():
         for fn in (get_agents, oc_models, lambda: op_usage({}), lambda: op_work({}), lambda: op_conn({}),

@@ -16,8 +16,17 @@ install -d -o root -g root -m 755 /opt/server-dash
 install -d -o root -g srvdash -m 750 /etc/server-dash
 install -d -o root -g root -m 700 /var/lib/server-dash
 install -d -o root -g root -m 700 /var/lib/server-dash/install
+# Papan Tugas: lampiran (dibaca layanan web) dan tempat unggahan sementara (ditulis layanan web).
+install -d -o root -g srvdash -m 750 /var/lib/server-dash-papan /var/lib/server-dash-papan/files
+install -d -o srvdash -g srvdash -m 700 /var/lib/server-dash-papan/upload
 install -o root -g root -m 644 "$SRC/collector.py" "$SRC/web.py" "$SRC/agentd.py" "$SRC/fileop.py" "$SRC/installer.py" \
-  "$SRC/login.html" /opt/server-dash/
+  "$SRC/papan.py" "$SRC/login.html" /opt/server-dash/
+# Perintah `papan` untuk agent (lihat papan-cli.py).
+install -o root -g root -m 755 "$SRC/papan-cli.py" /usr/local/bin/papan
+# Pemberitahuan Papan Tugas: chat Telegram pemilik (untuk bot OpenClaw) dan alamat dashboard.
+umask 077
+{ echo "SD_TG_CHAT=${TG_CHAT:-}"; echo "SD_URL=${DASH_URL:-}"; echo "SD_OWNER_NAME=${OWNER_NAME:-Pemilik}"; } > /etc/server-dash/agentd.env
+umask 022
 # Perintah pemasangan kode HP yang ditampilkan di tab Agent.
 python3 - "$SRC/index.html" /opt/server-dash/index.html "$SSH_2FA" <<'PY'
 import sys
@@ -71,14 +80,16 @@ After=network.target
 User=root
 Group=srvdash
 RuntimeDirectory=server-dash-ctl
-RuntimeDirectoryMode=0750
+# 0751: agent boleh mencapai papan.sock (soket kendali ctl.sock tetap hanya root:srvdash).
+RuntimeDirectoryMode=0751
+EnvironmentFile=-/etc/server-dash/agentd.env
 ExecStart=/usr/bin/python3 /opt/server-dash/agentd.py
 Restart=always
 RestartSec=5
 MemoryMax=512M
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=-/home/openclaw -/home/hermes /var/lib/server-dash
+ReadWritePaths=-/home/openclaw -/home/hermes /var/lib/server-dash /var/lib/server-dash-papan
 
 [Install]
 WantedBy=multi-user.target
@@ -115,6 +126,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+ReadWritePaths=/var/lib/server-dash-papan/upload
 
 [Install]
 WantedBy=multi-user.target

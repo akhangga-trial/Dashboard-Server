@@ -8,10 +8,12 @@ ke agentd lewat soket lokal; layanan ini sendiri tidak bisa menyentuh berkas age
 """
 import base64
 import hashlib
+import mimetypes
 import hmac
 import http.server
 import json
 import os
+import re
 import secrets
 import select
 import socket
@@ -31,6 +33,12 @@ SESSION_TTL = 7 * 24 * 3600
 MAX_FAILS = 5
 LOCK_WINDOW = 15 * 60
 MAX_JSON = 700 * 1024
+# Papan Tugas: lampiran dibaca langsung dari sini (root:srvdash, hanya baca); unggahan ditulis
+# ke UPLOAD lalu dipindahkan agentd ke lampiran tiket.
+PAPAN_FILES = os.environ.get("SD_PAPAN_FILES", "/var/lib/server-dash-papan/files")
+PAPAN_UPLOAD = os.environ.get("SD_PAPAN_UPLOAD", "/var/lib/server-dash-papan/upload")
+UPLOAD_MAX = 500 * 1024 * 1024
+PAPAN_ID = re.compile(r"^[LC]-[0-9]{1,6}$")
 
 # Dashboard bawaan Hermes dan OpenClaw Control (keduanya hanya di 127.0.0.1)
 # diteruskan di bawah /hermes/ dan /openclaw/, hanya untuk sesi yang masuk dengan
@@ -67,7 +75,7 @@ SEC_HEADERS = [
     ("Strict-Transport-Security", "max-age=31536000"),
     ("Content-Security-Policy",
      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-     "connect-src 'self'; img-src data:; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+     "connect-src 'self'; img-src data: 'self'; media-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
 ]
 
 
@@ -264,6 +272,93 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def ctl_reply(self, req):
         res = ctl(req)
+        self.send_json(400 if "error" in res else 200, res)
+
+    def papan_file(self, q):
+        """Kirim lampiran tiket (mendukung Range supaya video bisa diputar dan digeser di HP)."""
+        tid, name = q.get("id", ""), q.get("f", "")
+        if not PAPAN_ID.match(tid) or not name or "/" in name or name.startswith("."):
+            return self.send_body(404, b"Tidak ditemukan", "text/plain; charset=utf-8")
+        path = os.path.join(PAPAN_FILES, tid, name)
+        try:
+            f = open(path, "rb")
+        except OSError:
+            return self.send_body(404, b"Tidak ditemukan", "text/plain; charset=utf-8")
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            inline = ctype.split("/")[0] in ("audio", "video", "image") or ctype in ("text/plain", "application/pdf")
+            if ctype.startswith("text/"):
+                ctype += "; charset=utf-8"
+            start, end, code = 0, size - 1, 200
+            m = re.match(r"^bytes=(\d*)-(\d*)$", self.headers.get("Range", ""))
+            if m and size and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                else:
+                    start = max(size - int(m.group(2)), 0)
+                if start > end or start >= size:
+                    return self.send_body(416, b"", extra=[("Content-Range", "bytes */%d" % size)])
+                code = 206
+            disp = "%s; filename*=UTF-8''%s" % ("inline" if inline and q.get("dl") != "1" else "attachment",
+                                                urllib.parse.quote(name))
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(end - start + 1 if size else 0))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Disposition", disp)
+            if code == 206:
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+            for k, v in SEC_HEADERS:
+                self.send_header(k, "private, max-age=300" if k == "Cache-Control" else v)
+            self.end_headers()
+            f.seek(start)
+            left = end - start + 1 if size else 0
+            try:
+                while left > 0:
+                    b = f.read(min(1 << 20, left))
+                    if not b:
+                        break
+                    self.wfile.write(b)
+                    left -= len(b)
+            except OSError:
+                self.close_connection = True
+
+    def papan_upload(self):
+        """Terima satu berkas (isi mentah, nama di query) untuk tiket, lalu serahkan ke agentd."""
+        self.close_connection = True
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(self.path.partition("?")[2]).items()}
+        try:
+            n = int(self.headers.get("Content-Length", "-1"))
+        except ValueError:
+            n = -1
+        if (n < 1 or n > UPLOAD_MAX or not self.same_origin() or self.headers.get("X-Dash") != "1"
+                or not PAPAN_ID.match(q.get("id", "")) or not q.get("name")):
+            return self.send_json(400, {"error": "unggahan ditolak (maks 500 MB)"})
+        if not self.need_ctl():
+            return
+        tmp = secrets.token_urlsafe(24)
+        path = os.path.join(PAPAN_UPLOAD, tmp)
+        try:
+            with open(path, "xb") as out:
+                os.fchmod(out.fileno(), 0o600)
+                left = n
+                while left > 0:
+                    b = self.rfile.read(min(1 << 20, left))
+                    if not b:
+                        raise OSError("terputus")
+                    out.write(b)
+                    left -= len(b)
+        except OSError:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            return self.send_json(400, {"error": "unggahan terputus"})
+        res = ctl({"op": "papan_upload", "id": q["id"], "name": q["name"][:200], "tmp": tmp})
+        if os.path.exists(path):
+            os.unlink(path)
         self.send_json(400 if "error" in res else 200, res)
 
     def proxy(self, prefix):
@@ -470,6 +565,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply({"op": "chat_status", "system": q.get("s"), "id": q.get("id")})
             return
+        if path == "/api/papan":
+            if self.need_ctl():
+                self.ctl_reply({"op": "papan"})
+            return
+        if path == "/api/papan/ticket":
+            if self.need_ctl():
+                self.ctl_reply({"op": "papan_get", "id": q.get("id")})
+            return
+        if path == "/api/papan/file":
+            if self.need_ctl():
+                self.papan_file(q)
+            return
         if path == "/api/agent/version":
             if self.need_ctl():
                 self.ctl_reply({"op": "version_get", "system": q.get("s"), "id": q.get("id"),
@@ -481,6 +588,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if proxy_prefix(self.path):
             return self.proxy(proxy_prefix(self.path))
         path = self.path.split("?", 1)[0]
+        if path == "/api/papan/upload":
+            return self.papan_upload()
         is_api = path.startswith("/api/")
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -521,6 +630,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/conn/custom/test": "conn_custom_test",
                    "/api/login/input": "login_input", "/api/login/callback": "login_callback",
                    "/api/login/cancel": "login_cancel", "/api/mcp/add": "mcp_add", "/api/mcp/login": "mcp_login",
+                   "/api/papan/new": "papan_new", "/api/papan/decide": "papan_decide",
+                   "/api/papan/note": "papan_note", "/api/papan/archive": "papan_archive",
                    "/api/mcp/test": "mcp_test", "/api/mcp/toggle": "mcp_toggle", "/api/mcp/remove": "mcp_remove"}
             if path not in ops:
                 return self.send_json(404, {"error": "tidak ditemukan"})
