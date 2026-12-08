@@ -4227,15 +4227,683 @@ def op_agent_cli_test(req):
     return {"rc": rc, "out": out}
 
 
+# ---------- Organisasi dan anggaran kuota ----------
+# Kuota token per agent (per hari, minggu, atau bulan) dengan perkiraan rupiah dari biaya yang
+# dicatat OpenClaw dan Hermes sendiri. Di ambang (bawaan 80%) pemilik mendapat kartu "minta
+# tambahan kuota" di dashboard dan kabar Telegram. Di 100%, bila diatur "tahan": tugas terjadwal
+# agent itu dimatikan sementara dan kiriman Papan Tugas untuknya disimpan dulu; tugas yang sedang
+# berjalan dibiarkan selesai, chat langsung pemilik tetap jalan. Semua dibuka lagi saat kuota
+# ditambah, batas dinaikkan, atau periode berganti. Pemakaian model cadangan juga dikabarkan.
+import datetime  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+ANG_DATA = os.environ.get("SD_ANGGARAN", "/var/lib/server-dash/anggaran.json")
+ANG_TTL = 600          # data halaman Anggaran/Organisasi
+ANG_LOOP = 900         # pemeriksaan kuota di latar
+ANG_EVENTS = 200
+ANG_TOKEN_MAX = 10 ** 12
+ANG_FB_GAP = 6 * 3600  # kabar model cadangan yang sama paling sering sekali per 6 jam
+PERIODS = {"hari": "hari ini", "minggu": "minggu ini", "bulan": "bulan ini"}
+ANG_ACTIONS = ("tahan", "kabar")
+CLAUDE_PROJ = os.path.join("/home", CLAUDE_USER, ".claude", "projects")
+ang_lock = threading.RLock()
+ang = {"d": None}
+angstate = new_state()
+orgstate = new_state()
+
+HERMES_ANG_PY = r'''
+import json, os, sqlite3, sys
+c = sqlite3.connect("file:%s?mode=ro" % os.path.expanduser("~/.hermes/state.db"), uri=True, timeout=10)
+q = ("select s.id, coalesce(s.profile_name, 'default'), coalesce(s.model, ''), s.parent_session_id is not null, "
+     "coalesce(s.title, ''), u.model, u.task, u.billing_mode, "
+     "u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens, "
+     "coalesce(u.estimated_cost_usd, 0), u.last_seen from session_model_usage u "
+     "join sessions s on s.id = u.session_id where u.last_seen >= ?")
+print(json.dumps([list(r) for r in c.execute(q, (float(sys.argv[1]),))]))
+'''
+
+
+def ang_get():
+    if ang["d"] is None:
+        try:
+            with open(ANG_DATA) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            d = {}
+        d = d if isinstance(d, dict) else {}
+        s = d.setdefault("settings", {})
+        s.setdefault("kurs", 16500)
+        s.setdefault("ambang", 80)
+        for k in ("pos", "state", "seen"):
+            d.setdefault(k, {})
+        d.setdefault("events", [])
+        ang["d"] = d
+    return ang["d"]
+
+
+def ang_save():
+    tmp = ANG_DATA + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(ang["d"], f, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, ANG_DATA)
+
+
+def ang_event(kind, key, text):
+    ev = ang_get()["events"]
+    ev.append({"t": time.time(), "k": kind, "pos": key, "text": text[:500]})
+    del ev[:-ANG_EVENTS]
+    print("anggaran: %s" % text[:300], flush=True)
+
+
+def ang_tell_owner(text):
+    def go():
+        try:
+            papan.tg_hermes(text + ("\n\n%s/#anggaran" % papan.URL if papan.URL else ""))
+        except Exception as e:
+            print("anggaran: kabar Telegram gagal: %r" % e, flush=True)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def period(kind, now=None):
+    d = datetime.datetime.fromtimestamp(now or time.time(), ZoneInfo(TZ)).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    if kind == "hari":
+        s, e, pid = d, d + datetime.timedelta(days=1), d.strftime("%Y-%m-%d")
+    elif kind == "minggu":
+        s = d - datetime.timedelta(days=d.weekday())
+        e, pid = s + datetime.timedelta(days=7), s.strftime("%G-W%V")
+    else:
+        s = d.replace(day=1)
+        e, pid = (s + datetime.timedelta(days=32)).replace(day=1), s.strftime("%Y-%m")
+    return {"kind": kind, "id": pid, "start": s.timestamp(), "end": e.timestamp(), "date": s.strftime("%Y-%m-%d")}
+
+
+def local_date(ts):
+    return datetime.datetime.fromtimestamp(ts, ZoneInfo(TZ)).strftime("%Y-%m-%d")
+
+
+def rupiah(usd, kurs):
+    return int(round(usd * kurs))
+
+
+def fmt_tok(n):
+    if n >= 10 ** 6:
+        return ("%.2f jt" % (n / 1e6)).replace(".", ",")
+    if n >= 10 ** 3:
+        return ("%.1f rb" % (n / 1e3)).replace(".", ",")
+    return str(n)
+
+
+# ----- pemegang kuota
+def ang_positions(agents=None):
+    """Semua agent yang bisa diberi kuota: Claude, agent OpenClaw, profil Hermes, agent CLI terpasang."""
+    out = []
+    try:
+        pwd.getpwnam(CLAUDE_USER)
+        if "claude" in papan.WS:
+            out.append({"key": "claude", "name": "Claude", "system": "claude", "id": "claude", "main": True,
+                        "ws": None, "measure": True, "runtime": "Claude Code"})
+    except KeyError:
+        pass
+    for a in agents if agents is not None else get_agents():
+        ws = None
+        for k, w in papan.WS.items():
+            if w["system"] == a["system"] and (w.get("agent") == a["id"] if a["system"] == "openclaw"
+                                               else a["id"] == "default"):
+                ws = k
+        out.append({"key": "%s:%s" % (a["system"], a["id"]), "name": a["name"], "system": a["system"],
+                    "id": a["id"], "main": a["main"], "ws": ws, "measure": True,
+                    "runtime": SYSTEMS[a["system"]]["label"], "model": a.get("model") or ""})
+    for aid, a in installer.AGENT_CLI.items():
+        if cli_installed(a):
+            out.append({"key": "cli:" + aid, "name": a["main"], "system": "cli", "id": aid, "main": True,
+                        "ws": aid if aid in papan.WS else None, "measure": False, "runtime": a["name"]})
+    return out
+
+
+# ----- pembacaan pemakaian: baris {date, model, tokens, usd, sub}
+def ang_oc_rows(aid, start_date):
+    end = datetime.datetime.now(ZoneInfo(TZ)).strftime("%Y-%m-%d")
+    params = json.dumps({"agentId": aid, "startDate": start_date, "endDate": end, "limit": 1})
+    r = oc_cli("openclaw gateway call sessions.usage --json --timeout 120000 --params '%s'" % params, timeout=180)
+    md = (first_json(r.stdout).get("aggregates") or {}).get("modelDaily")
+    if not isinstance(md, list):
+        raise Err("pemakaian OpenClaw tidak terbaca")
+    return [{"date": str(x.get("date")), "model": str(x.get("model") or ""), "tokens": int(x.get("tokens") or 0),
+             "usd": float(x.get("cost") or 0), "sub": False} for x in md if int(x.get("tokens") or 0) > 0]
+
+
+def ang_hm_raw(cut):
+    pw = pwd.getpwnam("hermes")
+    r = subprocess.run([sys.executable, "-c", HERMES_ANG_PY, str(cut)], capture_output=True,
+                       user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/",
+                       env={"PATH": "/usr/bin:/bin", "HOME": pw.pw_dir}, timeout=60)
+    rows = json.loads(r.stdout.decode() or "null")
+    if not isinstance(rows, list):
+        raise Err("pemakaian Hermes tidak terbaca")
+    return rows
+
+
+def ang_hm_rows(raw):
+    out = {}
+    for sid, prof, smodel, child, title, model, task, mode, tokens, usd, last in raw:
+        out.setdefault("hermes:" + str(prof), []).append(
+            {"date": local_date(float(last)), "model": str(model), "tokens": int(tokens or 0),
+             "usd": float(usd or 0), "sub": "subscription" in str(mode or "")})
+    return out
+
+
+def ang_claude_rows(cut):
+    """Pemakaian Claude Code dari transkrip sesinya (satu baris per pesan; pesan yang sama bisa
+    tertulis beberapa kali saat streaming, jadi diambil yang terbesar per id)."""
+    best = {}
+    for root, _dirs, files in os.walk(CLAUDE_PROJ):
+        for fn in files:
+            p = os.path.join(root, fn)
+            try:
+                if not fn.endswith(".jsonl") or os.path.getmtime(p) < cut:
+                    continue
+                with open(p, "rb") as f:
+                    for line in f:
+                        if b'"usage"' not in line:
+                            continue
+                        try:
+                            e = json.loads(line)
+                            m = e["message"]
+                            u = m["usage"]
+                            ts = datetime.datetime.fromisoformat(str(e["timestamp"]).replace("Z", "+00:00")).timestamp()
+                        except (ValueError, KeyError, TypeError):
+                            continue
+                        if ts < cut or not isinstance(u, dict):
+                            continue
+                        t = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                                             "cache_creation_input_tokens"))
+                        mid = str(m.get("id") or e.get("uuid"))
+                        if t > best.get(mid, (0, "", ""))[0]:
+                            best[mid] = (t, local_date(ts), str(m.get("model") or ""))
+            except OSError:
+                continue
+    agg = {}
+    for t, date, model in best.values():
+        agg[(date, model)] = agg.get((date, model), 0) + t
+    return [{"date": d, "model": m, "tokens": t, "usd": 0.0, "sub": True} for (d, m), t in agg.items()]
+
+
+# ----- model cadangan
+def oc_chain(aid):
+    """(model utama, [model cadangan]) agent OpenClaw, dari openclaw.json."""
+    try:
+        c = json.loads(read_file("openclaw", OC_CONF) or "{}")
+    except (ValueError, Err):
+        return "", []
+    ag = c.get("agents") if isinstance(c, dict) else {}
+    ag = ag if isinstance(ag, dict) else {}
+    dm = (ag.get("defaults") or {}).get("model")
+    ent = ((ag.get("entries") or {}).get(aid) or {}) if isinstance(ag.get("entries"), dict) else {}
+    m = ent.get("model") if isinstance(ent, dict) else None
+    prim, fbs = "", []
+    for x in (dm, m):
+        if isinstance(x, str):
+            prim = x
+        elif isinstance(x, dict):
+            prim = str(x.get("primary") or prim)
+            if isinstance(x.get("fallbacks"), list):
+                fbs = [str(f) for f in x["fallbacks"]]
+    return prim, fbs
+
+
+def hm_fallbacks():
+    """Semua model cadangan Hermes: agent utama dan tiap anggota tim."""
+    try:
+        c = yaml.safe_load(read_file("hermes", HM_CONF) or "") or {}
+    except (yaml.YAMLError, Err):
+        return set()
+    out = set()
+    for f in c.get("fallback_providers") or []:
+        if isinstance(f, dict) and f.get("model"):
+            out.add(str(f["model"]))
+    try:
+        for v in team_conf()[2].values():
+            for f in v.get("fallback_providers") or []:
+                if isinstance(f, dict) and f.get("model"):
+                    out.add(str(f["model"]))
+    except Err:
+        pass
+    return out
+
+
+def short_model(m):
+    return str(m).split("/")[-1]
+
+
+def ang_fallbacks(d, hm_raw, oc_rows, names):
+    """Cari pemakaian model cadangan yang baru. Hermes: sesi yang mulai dengan satu model lalu
+    memakai model cadangan (agent utama atau anggota tim). OpenClaw: model cadangan agent itu
+    muncul di pemakaian harian."""
+    seen = d["seen"]
+    now = time.time()
+    found = []
+    fb = hm_fallbacks() if hm_raw else set()
+    mark = float(seen.get("hm_mark") or (now - 3600))
+    top = mark
+    for sid, prof, smodel, child, title, model, task, mode, tokens, usd, last in hm_raw or []:
+        last = float(last or 0)
+        top = max(top, last)
+        if last <= mark or task or not tokens or model == smodel or model not in fb or not smodel:
+            continue
+        key = "hermes:%s" % prof
+        who = names.get(key, prof)
+        if child:
+            who = "Tim %s (%s)" % (who, title.replace("Subagent: ", "")[:60])
+        found.append((key, model, "%s pindah dari %s ke model cadangan %s." % (who, short_model(smodel), short_model(model))))
+    seen["hm_mark"] = top
+    for key, rows in oc_rows.items():
+        prim, fbs = oc_chain(key.split(":", 1)[1])
+        if not fbs:
+            continue
+        for r in rows:
+            k = "oc|%s|%s|%s" % (key, r["date"], r["model"])
+            if r["model"] in [short_model(f) for f in fbs] + fbs and k not in seen:
+                seen[k] = now
+                found.append((key, r["model"], "%s memakai model cadangan %s pada %s (model utama %s)." %
+                              (names.get(key, key), short_model(r["model"]), r["date"], short_model(prim))))
+    for k in [k for k, v in seen.items() if k.startswith("oc|") and now - float(v) > 40 * 86400]:
+        del seen[k]
+    for key, model, text in found:
+        k = "fb|%s|%s" % (key, model)
+        ang_event("cadangan", key, text)
+        if now - float(seen.get(k) or 0) > ANG_FB_GAP:
+            ang_tell_owner("🔁 Model cadangan · " + text + " Biasanya karena model utama kena limit atau gagal.")
+        seen[k] = now
+
+
+# ----- tahan dan lepas
+def ang_hold(p, st):
+    held = []
+    with wlock:
+        try:
+            if p["system"] == "openclaw":
+                for j in oc_jobs():
+                    if j["agent_id"] == p["id"] and j["enabled"]:
+                        if oc_cli("openclaw cron disable %s --json" % j["id"], timeout=90).returncode == 0:
+                            held.append(j["id"])
+            elif p["system"] == "hermes" and p["id"] == "default":
+                for j in hm_jobs():
+                    if j["enabled"]:
+                        hm_api("POST", "/api/cron/jobs/%s/pause?profile=default" % j["id"])
+                        held.append(j["id"])
+        except Exception as e:
+            print("anggaran: tugas terjadwal %s gagal dimatikan: %r" % (p["key"], e), flush=True)
+    st.update({"held": True, "held_ts": time.time(), "held_jobs": st.get("held_jobs", []) + held, "ws": p.get("ws")})
+    for s in ("cron", "work"):
+        vstate[s]["dirty"] = True
+    return len(held)
+
+
+def ang_release(key, st, why):
+    sysname, aid = (key.split(":", 1) + [""])[:2]
+    back = 0
+    with wlock:
+        for jid in st.get("held_jobs") or []:
+            try:
+                if sysname == "openclaw":
+                    back += oc_cli("openclaw cron enable %s --json" % jid, timeout=90).returncode == 0
+                elif sysname == "hermes":
+                    hm_api("POST", "/api/cron/jobs/%s/resume?profile=default" % jid)
+                    back += 1
+            except Exception as e:
+                print("anggaran: tugas terjadwal %s gagal dinyalakan: %r" % (jid, e), flush=True)
+    ws = st.get("ws")
+    st.update({"held": False, "held_jobs": [], "held_ts": None})
+    n = papan.release(ws) if ws else 0
+    for s in ("cron", "work"):
+        vstate[s]["dirty"] = True
+    return back, n
+
+
+def ang_held_ws(ws):
+    with ang_lock:
+        return any(st.get("held") and st.get("ws") == ws for st in ang_get()["state"].values())
+
+
+# ----- perhitungan
+def ang_sum(p, rows, cfg, st, per, kurs, now):
+    rows = [r for r in rows if r["date"] >= per["date"]]
+    models = {}
+    for r in rows:
+        m = models.setdefault(r["model"], {"model": r["model"], "tokens": 0, "usd": 0.0, "sub": r["sub"]})
+        m["tokens"] += r["tokens"]
+        m["usd"] += r["usd"]
+        m["sub"] = m["sub"] and r["sub"]
+    tokens = sum(r["tokens"] for r in rows)
+    usd = sum(r["usd"] for r in rows)
+    sub = sum(r["tokens"] for r in rows if r["sub"])
+    limit = int(cfg.get("limit") or 0)
+    bonus = int(st.get("bonus") or 0) if st.get("pid") == per["id"] else 0
+    cap = limit + bonus if limit else 0
+    frac = max((now - per["start"]) / (per["end"] - per["start"]), 0.02)
+    return {"tokens": tokens, "usd": round(usd, 4), "rp": rupiah(usd, kurs), "sub_tokens": sub,
+            "limit": limit, "bonus": bonus, "cap": cap, "pct": round(tokens * 100.0 / cap, 1) if cap else None,
+            "proj": int(tokens / frac), "models": sorted(models.values(), key=lambda m: -m["tokens"])}
+
+
+def ang_evaluate(p, u, st, per, cfg, amb):
+    """Ambang dan 100% untuk satu agent. Dipanggil dengan ang_lock."""
+    key, name = p["key"], p["name"]
+    if st.get("pid") != per["id"]:
+        if st.get("held"):
+            back, n = ang_release(key, st, "periode baru")
+            ang_event("lepas", key, "%s dibuka lagi: periode baru dimulai (%d tugas terjadwal, %d kabar papan)." % (name, back, n))
+            ang_tell_owner("🟢 Anggaran · %s jalan lagi: kuota %s mulai dari nol." % (name, PERIODS[per["kind"]]))
+        for k in ("warned", "full", "request", "bonus"):
+            st.pop(k, None)
+        st["pid"] = per["id"]
+    if not u["cap"]:
+        if st.get("held"):
+            back, n = ang_release(key, st, "tanpa batas")
+            ang_event("lepas", key, "%s dibuka lagi: kuota tidak dibatasi." % name)
+        return
+    pct = u["pct"]
+    req = st.get("request") or {}
+    if pct < amb:
+        st["warned"] = False
+        if req.get("status") == "menunggu":
+            req["status"] = "lewat"
+    if pct < 100:
+        st["full"] = False
+        if st.get("held"):
+            back, n = ang_release(key, st, "kuota cukup")
+            ang_event("lepas", key, "%s dibuka lagi (%d tugas terjadwal, %d kabar papan dikirim)." % (name, back, n))
+            ang_tell_owner("🟢 Anggaran · %s jalan lagi. Pemakaian sekarang %s%%." % (name, ("%.0f" % pct)))
+    usage = "%s dari %s token" % (fmt_tok(u["tokens"]), fmt_tok(u["cap"]))
+    if pct >= amb and not st.get("warned"):
+        st["warned"] = True
+        step = max(int(round(u["cap"] * 0.25, -3)), 1000)
+        st["request"] = {"t": time.time(), "pct": pct, "status": "menunggu", "suggest": step}
+        ang_event("ambang", key, "%s sudah %.0f%% kuota %s (%s). Minta tambahan %s token." %
+                  (name, pct, PERIODS[per["kind"]], usage, fmt_tok(step)))
+        ang_tell_owner("🟡 Anggaran · %s sudah %.0f%% kuota %s (%s). Usul tambahan %s token: setujui atau tolak "
+                       "di dashboard, menu Anggaran." % (name, pct, PERIODS[per["kind"]], usage, fmt_tok(step)))
+        if p.get("ws") and papan.WS.get(p["ws"], {}).get("system") in ("openclaw", "hermes", "cli"):
+            papan.queue("agent", p["ws"], "• Kuota token %s sudah %.0f%% (%s). Hemat token: kerjakan yang perlu "
+                        "saja dan tanyakan %s dulu sebelum tugas besar." % (PERIODS[per["kind"]], pct, usage, papan.OWNER))
+    if pct >= 100 and not st.get("full"):
+        st["full"] = True
+        if cfg.get("action", "tahan") == "tahan" and p["system"] in ("openclaw", "hermes", "cli"):
+            n = ang_hold(p, st)
+            ang_event("tahan", key, "%s mencapai 100%% (%s). Tugas baru ditahan: %d tugas terjadwal dimatikan "
+                      "sementara, kiriman papan disimpan." % (name, usage, n))
+            ang_tell_owner("🔴 Anggaran · %s mencapai 100%% kuota %s (%s). Tugas baru ditahan sampai kuota ditambah "
+                           "atau periode berganti. Tugas yang sedang jalan tetap diselesaikan." % (name, PERIODS[per["kind"]], usage))
+        else:
+            ang_event("penuh", key, "%s mencapai 100%% (%s)." % (name, usage))
+            ang_tell_owner("🔴 Anggaran · %s mencapai 100%% kuota %s (%s). Agent tetap jalan (diatur: hanya beri tahu)." %
+                           (name, PERIODS[per["kind"]], usage))
+
+
+def build_anggaran():
+    agents = get_agents()
+    poss = ang_positions(agents)
+    names = {p["key"]: p["name"] for p in poss}
+    now = time.time()
+    pers = {k: period(k, now) for k in PERIODS}
+    cut = min(x["start"] for x in pers.values())
+    cut_date = local_date(cut)
+    oc = [p for p in poss if p["system"] == "openclaw"]
+    fns = [(lambda aid=p["id"]: ang_oc_rows(aid, cut_date)) for p in oc]
+    fns += [lambda: ang_hm_raw(cut) if any(p["system"] == "hermes" for p in poss) else [],
+            lambda: ang_claude_rows(cut) if any(p["system"] == "claude" for p in poss) else []]
+    res = par(*fns)
+    rows, errors = {}, []
+    oc_rows = {}
+    for p, (ok, v) in zip(oc, res[:len(oc)]):
+        if ok:
+            rows[p["key"]] = oc_rows[p["key"]] = v
+        else:
+            errors.append(p["key"])
+            print("anggaran: pemakaian %s tidak terbaca: %r" % (p["key"], v), flush=True)
+    ok_h, hm_raw = res[len(oc)]
+    if ok_h:
+        rows.update(ang_hm_rows(hm_raw))
+    else:
+        hm_raw = None
+        errors += [p["key"] for p in poss if p["system"] == "hermes"]
+        print("anggaran: pemakaian Hermes tidak terbaca: %r" % (res[len(oc)][1],), flush=True)
+    ok_c, cv = res[len(oc) + 1]
+    if ok_c:
+        rows["claude"] = cv
+    else:
+        errors.append("claude")
+    out = []
+    with ang_lock:
+        d = ang_get()
+        kurs, amb = float(d["settings"]["kurs"]), int(d["settings"]["ambang"])
+        for p in poss:
+            cfg = d["pos"].get(p["key"], {})
+            per = pers[cfg.get("period") if cfg.get("period") in PERIODS else "bulan"]
+            st = d["state"].setdefault(p["key"], {})
+            row = dict(p, period=per["kind"], period_id=per["id"], action=cfg.get("action", "tahan"),
+                       reset=per["end"])
+            if not p["measure"]:
+                row["unmeasured"] = True
+            elif p["key"] in errors:
+                row["error"] = True
+            else:
+                u = ang_sum(p, rows.get(p["key"], []), cfg, st, per, kurs, now)
+                row.update(u)
+                ang_evaluate(p, u, st, per, cfg, amb)
+            row["held"] = bool(st.get("held"))
+            row["held_jobs"] = len(st.get("held_jobs") or [])
+            row["request"] = st.get("request") if (st.get("request") or {}).get("status") == "menunggu" else None
+            out.append(row)
+        try:
+            ang_fallbacks(d, hm_raw, oc_rows, names)
+        except Exception as e:
+            print("anggaran: pemeriksaan model cadangan gagal: %r" % e, flush=True)
+        ang_save()
+        events = list(reversed(d["events"][-60:]))
+        settings = dict(d["settings"])
+    return {"ts": now, "rows": out, "events": events, "settings": settings,
+            "periods": {k: {"id": v["id"], "start": v["start"], "end": v["end"]} for k, v in pers.items()},
+            "unread": errors}
+
+
+def op_anggaran(req):
+    return cached(angstate, build_anggaran, ANG_TTL, req)
+
+
+def ang_find(key):
+    if not isinstance(key, str) or not re.match(r"^[a-z]+(:[a-z0-9_-]{1,40})?$", key):
+        raise Err("agent tidak dikenal")
+    p = next((x for x in ang_positions() if x["key"] == key), None)
+    if not p:
+        raise Err("agent tidak dikenal")
+    return p
+
+
+def op_ang_set(req):
+    p = ang_find(req.get("pos"))
+    limit, per, act = req.get("limit"), req.get("period"), req.get("action")
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 0 <= limit <= ANG_TOKEN_MAX:
+        raise Err("kuota harus angka token 0 sampai 10^12 (0 = tanpa batas)")
+    if per not in PERIODS or act not in ANG_ACTIONS:
+        raise Err("pilihan tidak sah")
+    with ang_lock:
+        d = ang_get()
+        old = d["pos"].get(p["key"], {})
+        d["pos"][p["key"]] = {"limit": limit, "period": per, "action": act}
+        st = d["state"].setdefault(p["key"], {})
+        if old.get("period") != per:
+            st.pop("pid", None)  # periode lain: hitung ulang dari awal periode itu
+        st.pop("warned", None)
+        st.pop("full", None)
+        if (st.get("request") or {}).get("status") == "menunggu":
+            st["request"]["status"] = "lewat"
+        ang_event("atur", p["key"], "Kuota %s diatur: %s token per %s, di 100%%: %s." %
+                  (p["name"], fmt_tok(limit) if limit else "tanpa batas", per,
+                   "tahan tugas baru" if act == "tahan" else "hanya beri tahu"))
+        ang_save()
+    angstate["dirty"] = True
+    return {"ok": True}
+
+
+def op_ang_decide(req):
+    p = ang_find(req.get("pos"))
+    dec, amount = req.get("decision"), req.get("amount")
+    if dec not in ("setuju", "tolak"):
+        raise Err("keputusan tidak sah")
+    with ang_lock:
+        d = ang_get()
+        st = d["state"].setdefault(p["key"], {})
+        rq = st.get("request") or {}
+        if rq.get("status") != "menunggu":
+            raise Err("permintaan ini sudah diputuskan atau tidak ada lagi")
+        if dec == "setuju":
+            if not isinstance(amount, int) or isinstance(amount, bool) or not 1000 <= amount <= ANG_TOKEN_MAX:
+                raise Err("tambahan harus angka token, minimal 1000")
+            st["bonus"] = int(st.get("bonus") or 0) + amount
+            rq.update({"status": "setuju", "amount": amount, "decided": time.time()})
+            st["full"] = False
+            ang_event("setuju", p["key"], "%s mendapat tambahan %s token untuk periode ini." % (p["name"], fmt_tok(amount)))
+            if p.get("ws") and papan.WS.get(p["ws"], {}).get("system") in ("openclaw", "hermes", "cli"):
+                papan.queue("agent", p["ws"], "• %s menyetujui tambahan kuota %s token untuk periode ini." %
+                            (papan.OWNER, fmt_tok(amount)))
+        else:
+            rq.update({"status": "tolak", "decided": time.time()})
+            ang_event("tolak", p["key"], "Permintaan tambahan kuota %s ditolak." % p["name"])
+        ang_save()
+    angstate["dirty"] = True
+    return {"ok": True}
+
+
+def op_ang_release(req):
+    """Pemilik membuka tahanan sendiri tanpa menambah kuota (sampai periode berganti tidak ditahan lagi)."""
+    p = ang_find(req.get("pos"))
+    with ang_lock:
+        st = ang_get()["state"].setdefault(p["key"], {})
+        if not st.get("held"):
+            raise Err("agent ini tidak sedang ditahan")
+        back, n = ang_release(p["key"], st, "dibuka pemilik")
+        st["full"] = True  # jangan langsung ditahan lagi di pemeriksaan berikut
+        ang_event("lepas", p["key"], "%s dibuka pemilik (%d tugas terjadwal, %d kabar papan dikirim)." % (p["name"], back, n))
+        ang_save()
+    angstate["dirty"] = True
+    return {"ok": True}
+
+
+def op_ang_settings(req):
+    kurs, amb = req.get("kurs"), req.get("ambang")
+    if not isinstance(kurs, (int, float)) or isinstance(kurs, bool) or not 1000 <= kurs <= 100000:
+        raise Err("kurs harus angka rupiah per dolar, 1.000 sampai 100.000")
+    if not isinstance(amb, int) or isinstance(amb, bool) or not 50 <= amb <= 95:
+        raise Err("ambang harus 50 sampai 95 persen")
+    with ang_lock:
+        d = ang_get()
+        d["settings"].update({"kurs": kurs, "ambang": amb})
+        ang_event("atur", "", "Pengaturan anggaran: kurs Rp %s per dolar, ambang %d%%." % (format(int(kurs), ",").replace(",", "."), amb))
+        ang_save()
+    angstate["dirty"] = True
+    return {"ok": True}
+
+
+def ang_loop():
+    time.sleep(120)
+    while True:
+        try:
+            d = swr(angstate, build_anggaran, 60, force=True)
+            print("anggaran: diperiksa, %d agent, %d terbatas, %d ditahan%s" % (
+                len(d["rows"]), sum(1 for r in d["rows"] if r.get("cap")), sum(1 for r in d["rows"] if r["held"]),
+                ", tidak terbaca: " + ", ".join(d["unread"]) if d["unread"] else ""), flush=True)
+        except Exception as e:
+            print("anggaran: pemeriksaan gagal: %r" % e, flush=True)
+        time.sleep(ANG_LOOP)
+
+
+# ----- organisasi
+def build_org():
+    agents = op_agents({})["agents"]
+    team = {}
+    try:
+        _b, _m, members = team_conf()
+        team = members
+    except Err:
+        pass
+    with papan.lock:
+        b = papan.load()
+        open_by_ws = {}
+        for t in b["tickets"]:
+            if not t["archived"] and t["status"] not in ("selesai", "batal"):
+                open_by_ws[t["ws"]] = open_by_ws.get(t["ws"], 0) + 1
+    poss = {p["key"]: p for p in ang_positions([a for a in get_agents()])}
+
+    def ws_info(key):
+        ws = (poss.get(key) or {}).get("ws")
+        w = papan.WS.get(ws) if ws else None
+        return {"ws": ws, "ws_label": w["label"] if w else "", "prefix": w["prefix"] if w else "",
+                "open": open_by_ws.get(ws, 0) if ws else 0}
+
+    out = {"owner": {"name": papan.OWNER, "role": "Pemilik · satu-satunya penyetuju"}, "coordinator": None,
+           "groups": [], "pending": []}
+    if "claude" in poss:
+        r = subprocess.run(["systemctl", "is-active", CLAUDE_UNIT], capture_output=True)
+        out["coordinator"] = dict(ws_info("claude"), key="claude", name="Claude", runtime="Claude Code",
+                                  role="Koordinator: membagi tugas ke semua agent",
+                                  running=r.stdout.decode().strip() == "active")
+        out["coordinator"].update({"ws": "claude", "ws_label": papan.WS["claude"]["label"], "prefix": "K",
+                                   "open": open_by_ws.get("claude", 0)})
+    for sysname in ("openclaw", "hermes"):
+        lst = [a for a in agents if a["system"] == sysname]
+        if not lst:
+            continue
+        mains = [a for a in lst if a["main"]] or lst[:1]
+        for m in mains:
+            key = "%s:%s" % (sysname, m["id"])
+            model = m["model"]
+            if sysname == "hermes" and m["id"] == "default" and not model:
+                try:
+                    model = hermes_get("model.default")
+                except Exception:
+                    model = ""
+            node = dict(ws_info(key), key=key, name=m["name"], runtime=SYSTEMS[sysname]["label"], model=model,
+                        role=m.get("tugas") or "", running=m["running"], team=[])
+            for a in lst:
+                if a is m or a["main"]:
+                    continue
+                node["team"].append({"key": "%s:%s" % (sysname, a["id"]), "name": a["name"], "role": a.get("tugas") or "",
+                                     "model": a["model"], "kind": "agent"})
+            if sysname == "hermes" and m["id"] == "default":
+                for mid, v in sorted(team.items()):
+                    node["team"].append({"key": "", "name": mid.capitalize(), "role": str(v.get("description") or "")[:160],
+                                         "model": str(v.get("model") or ""), "kind": "anggota tim"})
+            out["groups"].append(node)
+    for aid, a in installer.AGENT_CLI.items():
+        if cli_installed(a):
+            key = "cli:" + aid
+            out["groups"].append(dict(ws_info(key), key=key, name=a["main"], runtime=a["name"], model="",
+                                      role=a["desc"], running=True, team=[]))
+        else:
+            out["pending"].append({"name": a["main"], "role": "belum dipasang", "prefix": a["prefix"]})
+    out["pending"].append({"name": "Muse", "role": "menunggu rilis resmi", "prefix": ""})
+    return out
+
+
+def op_org(req):
+    return cached(orgstate, build_org, 120, req)
+
+
 OPS.update(papan.DASH_OPS)
 OPS.update({"agent_rt": op_agent_rt, "agent_rt_restart": op_agent_rt_restart})
 OPS.update({"agent_cli": op_agent_cli, "agent_cli_login": op_agent_cli_login, "agent_cli_save": op_agent_cli_save,
             "agent_cli_test": op_agent_cli_test})
 papan.CLI_DELIVER = cli_deliver
+papan.HOLD = ang_held_ws
+OPS.update({"anggaran": op_anggaran, "org": op_org, "ang_set": op_ang_set, "ang_decide": op_ang_decide,
+            "ang_release": op_ang_release, "ang_settings": op_ang_settings})
 READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status", "usage", "model",
             "archives", "work", "sessions", "cron", "logs", "skills", "install_status",
             "install_job", "skill_search", "team", "team_file_get", "conn", "login_poll", "mcp_test",
-            "conn_custom_test", "agent_rt", "agent_cli"} | papan.DASH_READ
+            "conn_custom_test", "agent_rt", "agent_cli", "anggaran", "org"} | papan.DASH_READ
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -4286,6 +4954,7 @@ def main():
             except Exception as e:
                 print("galat pemanasan:", repr(e), flush=True)
     threading.Thread(target=warm, daemon=True).start()
+    threading.Thread(target=ang_loop, daemon=True).start()
     print("agentd siap", flush=True)
     srv.serve_forever()
 

@@ -325,6 +325,58 @@ input.pin{display:block;width:100%;font:inherit;color:inherit;background:var(--p
   .pws{grid-template-columns:1fr}.pwt{padding:10px 12px}
   #pdrawer{padding:14px 14px 40px}
 }
+/* Organisasi */
+.org{display:flex;flex-direction:column;align-items:center;overflow-x:auto;padding:4px 0}
+.ovl{width:1px;height:20px;background:var(--axis);flex:none}
+.obr{display:flex;gap:22px;justify-content:center;align-items:flex-start;border-top:1px solid var(--axis);padding-top:0}
+.ocol{display:flex;flex-direction:column;align-items:center}
+.ocol:before{content:"";width:1px;height:18px;background:var(--axis)}
+.onode{display:block;width:210px;text-align:left;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
+button.onode{cursor:pointer}
+button.onode:hover{border-color:var(--ink2)}
+.onode.owner{border-color:var(--ink)}
+.onode.boss{border-color:var(--warn)}
+.onode.sm{width:190px;padding:8px 10px}
+.onode.ghost{border-style:dashed;opacity:.6}
+.onm{display:flex;align-items:center;gap:6px;font-weight:800;letter-spacing:.03em}
+.onm .tag{margin:0 0 0 4px;color:var(--warn);border-color:var(--warn)}
+.odot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted)}
+.odot.ok{background:var(--good)}.odot.w{background:var(--warn)}.odot.c{background:var(--crit)}
+.orl{font-size:12px;color:var(--ink2);margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ort{font:11px var(--mono);color:var(--muted);margin-top:4px}
+.oq{display:flex;justify-content:space-between;font:10px var(--mono);color:var(--muted);margin-top:3px}
+.oteam{display:flex;flex-direction:column;gap:8px;padding:10px;margin-top:0;border:1px solid var(--border);border-radius:12px;background:rgba(255,230,203,.02)}
+.oteam.ghost{border-style:dashed}
+.ocol>.onode+.oteam{margin-top:12px}
+.olab{font:600 10px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.olegend{display:flex;flex-wrap:wrap;gap:14px;font:11px var(--mono);color:var(--muted);margin-top:14px}
+.olegend span{display:inline-flex;align-items:center;gap:6px}
+@media (max-width:900px){
+  .org{align-items:stretch}
+  .obr{flex-direction:column;align-items:stretch;border-top:0;gap:14px}
+  .ocol{align-items:stretch}.ocol:before{display:none}
+  .ovl{align-self:center}
+  .onode,.onode.sm{width:100%}
+  .oteam{margin-left:14px}
+}
+/* Anggaran */
+.qbar{position:relative;height:8px;border-radius:4px;background:var(--grid);min-width:110px;margin-top:4px}
+.qbar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--good);max-width:100%}
+.qbar i.w{background:var(--warn)}.qbar i.c{background:var(--crit)}
+.qbar b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink);opacity:.55}
+.qpct{font:12px var(--mono);color:var(--ink2);margin-top:4px}
+.qstats{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.qstats .v{font-size:24px;font-weight:800;margin-top:2px}
+.qstats .k{font:11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.qask{border-color:var(--warn)}
+.qask .hd{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.qform{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;margin-top:10px}
+.qform label{display:block;font:12px var(--mono);color:var(--muted);margin-bottom:4px}
+.qform input[type=number]{font:inherit;color:inherit;background:var(--page);border:1px solid var(--border);padding:7px 10px;width:130px}
+.qev{border-top:1px solid var(--grid);padding:8px 0;font-size:13px}
+.qev time{font:11px var(--mono);color:var(--muted);margin-right:8px}
+.pill.w{color:var(--warn)}.pill.c{color:var(--crit)}.pill.g{color:var(--good)}.pill.m{color:var(--muted)}
+.qstats .v.warn{color:var(--warn)}.qstats .v.crit{color:var(--crit)}
 </style>
 </head>
 <body>
@@ -334,6 +386,8 @@ input.pin{display:block;width:100%;font:inherit;color:inherit;background:var(--p
   <nav id="nav">
     <button class="nv" data-v="server" aria-current="page"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7"/><rect x="3" y="13" width="18" height="7"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Server</button>
     <button class="nv" data-v="papan"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16"/><rect x="10" y="4" width="5" height="10"/><rect x="17" y="4" width="4" height="13"/></svg>Papan Tugas</button>
+    <button class="nv" data-v="org"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5"/><rect x="3" y="16" width="6" height="5"/><rect x="15" y="16" width="6" height="5"/><path d="M12 8v4M6 16v-4h12v4"/></svg>Organisasi</button>
+    <button class="nv" data-v="ang"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6.4 6.4"/></svg>Anggaran</button>
     <button class="nv" data-v="agents"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.8c1.6.8 2.6 2.6 3 5.2"/></svg>Agent</button>
     <button class="nv" data-v="rem"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6"/></svg>Pekerjaan &amp; rem</button>
     <button class="nv" data-v="sesi"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>Sesi</button>
@@ -361,6 +415,8 @@ input.pin{display:block;width:100%;font:inherit;color:inherit;background:var(--p
   </div>
 <div class="wrap">
   <section id="vPapan" hidden></section>
+  <section id="vOrg" hidden></section>
+  <section id="vAng" hidden></section>
   <section id="vAgents" hidden></section>
   <section id="vRem" hidden></section>
   <section id="vSesi" hidden></section>
@@ -575,7 +631,7 @@ function qs(a){return 's='+encodeURIComponent(a.system)+'&id='+encodeURIComponen
 function when(t){return new Date(t*1000).toLocaleString('id-ID',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}
 function statePill(run){var st=h('span','state');st.appendChild(h('span','dot '+(run?'ok':'down'),run?'✓':'✕'));st.appendChild(h('span',null,run?'Jalan':'Berhenti'));return st}
 
-var VIEWS={server:['vServer','Server',''],papan:['vPapan','Papan Tugas','papan'],agents:['vAgents','Agent','agent'],rem:['vRem','Pekerjaan & rem','rem'],
+var VIEWS={server:['vServer','Server',''],papan:['vPapan','Papan Tugas','papan'],org:['vOrg','Organisasi','organisasi'],ang:['vAng','Anggaran','anggaran'],agents:['vAgents','Agent','agent'],rem:['vRem','Pekerjaan & rem','rem'],
   sesi:['vSesi','Sesi','sesi'],cron:['vCron','Tugas terjadwal','cron'],log:['vLog','Log','log'],skill:['vSkill','Skills & kanal','skill'],
   pasang:['vPasang','Pemasangan','pasang'],koneksi:['vKoneksi','Koneksi','koneksi']};
 function setView(name){
@@ -591,6 +647,8 @@ function showTab(name){
   history.replaceState(null,'',VIEWS[name][2]?'#'+VIEWS[name][2]:location.pathname);
   if(name==='agents')agentList();
   else if(name==='papan')papanView();
+  else if(name==='org')orgView();
+  else if(name==='ang'){$('vAng').textContent='';angView()}
   else if(name==='rem'){var b=$('vRem');b.textContent='';workPanel(b)}
   else if(name==='sesi')sesiView();
   else if(name==='cron')cronView();
@@ -2517,11 +2575,186 @@ function papanNew(){
   b.appendChild(go);b.appendChild(m);dr.appendChild(b);setTimeout(function(){ti.focus()},50);
 }
 
+/* ---------- Organisasi ---------- */
+var PER_LABEL={hari:'hari ini',minggu:'minggu ini',bulan:'bulan ini'},PER_EVERY={hari:'per hari',minggu:'per minggu',bulan:'per bulan'};
+function rp(n){return 'Rp '+Math.round(n||0).toLocaleString('id-ID')}
+function qClass(r,amb){return r.held||(r.pct!=null&&r.pct>=100)?'c':(r.pct!=null&&r.pct>=amb?'w':'')}
+function qBar(r,amb){
+  var b=h('div','qbar'),i=h('i',qClass(r,amb));i.style.width=Math.min(r.pct||0,100)+'%';b.appendChild(i);
+  var m=h('b');m.style.left=amb+'%';b.appendChild(m);return b;
+}
+function orgOpen(n){
+  var k=n.key||'';
+  if(/^(openclaw|hermes):/.test(k)){var p=k.split(':');agentDetail({system:p[0],id:p[1]});return}
+  if(k==='claude'){PP.ws='claude';PP.col='';showTab('papan');return}
+  if(/^cli:/.test(k)){otherAgentDetail(k.slice(4));return}
+}
+function orgNode(n,cls,q,amb){
+  var b=h(n.key?'button':'div','onode '+(cls||''));if(n.key)b.type='button';
+  var nm=h('div','onm');
+  if(n.running!=null)nm.appendChild(h('span','odot '+(!n.running?'':q&&q.held?'c':q&&q.pct!=null&&q.pct>=amb?'w':'ok')));
+  nm.appendChild(document.createTextNode(n.name));
+  if(/boss/.test(cls))nm.appendChild(h('span','tag','koordinator'));
+  b.appendChild(nm);
+  if(n.role)b.appendChild(h('div','orl',n.role));
+  var meta=[];if(n.runtime)meta.push(n.runtime);if(n.model)meta.push(shortModel(n.model));
+  if(n.kind)meta.push(n.kind);
+  if(n.ws&&n.prefix)meta.push('ruang '+n.prefix+(n.open?' · '+n.open+' tiket':''));
+  if(meta.length)b.appendChild(h('div','ort',meta.join(' · ')));
+  if(q&&!q.unmeasured&&!q.error){
+    if(q.cap){b.appendChild(qBar(q,amb));var t=h('div','oq');t.appendChild(h('span',null,'kuota '+PER_LABEL[q.period]));
+      t.appendChild(h('span',null,(q.held?'ditahan · ':'')+Math.round(q.pct)+'%'));b.appendChild(t)}
+    else b.appendChild(h('div','oq',ftok(q.tokens)+' token '+PER_LABEL[q.period]));
+  }
+  if(n.key)b.onclick=function(){orgOpen(n)};
+  return b;
+}
+function orgView(){
+  var box=$('vOrg');box.textContent='';box.appendChild(h('p','note','Memuat bagan…'));
+  Promise.all([api('/api/org'),api('/api/anggaran').catch(function(){return null})]).then(function(r){
+    var o=r[0],an=r[1],q={},amb=an?an.settings.ambang:80;
+    if(an)an.rows.forEach(function(x){q[x.key]=x});
+    box.textContent='';
+    box.appendChild(h('h2',null,'Bagan organisasi'));
+    box.appendChild(h('p','desc','Disusun otomatis dari agent yang terpasang, tim tiap agent, dan ruang kerja Papan Tugas. Hanya untuk dilihat. Ketuk kotak untuk membuka agent atau ruang kerjanya.'));
+    var card=h('div','panel'),org=h('div','org');
+    org.appendChild(orgNode({name:o.owner.name,role:o.owner.role},'owner',null,amb));
+    if(o.coordinator){org.appendChild(h('div','ovl'));org.appendChild(orgNode(o.coordinator,'boss',q.claude,amb))}
+    org.appendChild(h('div','ovl'));
+    var br=h('div','obr');
+    o.groups.forEach(function(g){
+      var col=h('div','ocol');col.appendChild(orgNode(g,'',q[g.key],amb));
+      if(g.team.length){var tm=h('div','oteam');tm.appendChild(h('div','olab','Tim '+g.name));
+        g.team.forEach(function(t){tm.appendChild(orgNode(t,'sm',t.key?q[t.key]:null,amb))});col.appendChild(tm)}
+      br.appendChild(col);
+    });
+    if(o.pending.length){var col=h('div','ocol'),tm=h('div','oteam ghost');tm.appendChild(h('div','olab','Belum ada'));
+      o.pending.forEach(function(t){tm.appendChild(orgNode({name:t.name,role:t.role,prefix:t.prefix},'sm ghost',null,amb))});
+      col.appendChild(tm);br.appendChild(col)}
+    org.appendChild(br);card.appendChild(org);
+    var lg=h('div','olegend');
+    [['ok','berjalan'],['w','kuota ≥ '+amb+'%'],['c','ditahan (kuota habis)'],['','mati / belum dipasang']].forEach(function(x){
+      var s=h('span');s.appendChild(h('span','odot '+x[0]));s.appendChild(document.createTextNode(x[1]));lg.appendChild(s)});
+    card.appendChild(lg);box.appendChild(card);
+    box.appendChild(h('h2',null,'Siapa memerintah siapa'));
+    var p=h('div','panel desc');
+    [o.owner.name+' memberi tugas ke siapa saja dan satu-satunya yang menyetujui langkah persetujuan dan tambahan kuota.',
+     'Claude (koordinator) boleh membuat tiket di semua ruang kerja dan menerima kabar tiket kirimannya, tetapi tidak bisa menyetujui atas nama '+o.owner.name+'.',
+     'Himura, Flash, dan agent CLI mengerjakan tiket di ruangnya sendiri. Anggota tim dibagi tugas oleh agent induknya.'
+    ].forEach(function(t){p.appendChild(h('div',null,'• '+t))});
+    box.appendChild(p);
+  }).catch(function(e){box.textContent='';box.appendChild(h('p','msg err',emsg(e)))});
+}
+
+/* ---------- Anggaran ---------- */
+function angView(force){
+  var box=$('vAng');
+  if(!box.firstChild)box.appendChild(h('p','note','Menghitung pemakaian… (pertama kali bisa sampai 30 detik)'));
+  swrGet('/api/anggaran',function(d){angDraw(box,d)},force).catch(function(e){box.textContent='';box.appendChild(h('p','msg err',emsg(e)))});
+}
+function angPost(path,body,m){
+  m.className='msg';m.textContent='Menyimpan…';
+  return api(path,body).then(function(){m.className='msg ok';m.textContent='Tersimpan';angView(true)})
+    .catch(function(e){m.className='msg err';m.textContent=emsg(e)});
+}
+function angDraw(box,d){
+  var amb=d.settings.ambang,meas=d.rows.filter(function(r){return !r.unmeasured&&!r.error});
+  box.textContent='';
+  box.appendChild(h('h2',null,'Anggaran kuota'));
+  box.appendChild(h('p','desc','Tiap agent bisa diberi kuota token per hari, minggu, atau bulan. Di '+amb+'% Anda mendapat permintaan tambahan kuota (di sini dan Telegram). Di 100% tugas baru agent itu ditahan bila diatur begitu. Kabar juga dikirim saat agent pindah ke model cadangan.'));
+  var st=h('div','qstats');
+  function stat(k,v,s,cls){var c=h('div','card');c.appendChild(h('div','k',k));c.appendChild(h('div','v'+(cls?' '+cls:''),v));if(s)c.appendChild(h('div','desc',s));st.appendChild(c)}
+  var tok=meas.reduce(function(a,r){return a+r.tokens},0),rpx=meas.reduce(function(a,r){return a+r.rp},0);
+  var hot=d.rows.filter(function(r){return r.pct!=null&&r.pct>=amb}),held=d.rows.filter(function(r){return r.held});
+  stat('Terpakai, periode berjalan',ftok(tok),'semua agent yang terukur');
+  stat('Perkiraan biaya',rp(rpx),'harga per token dari OpenClaw dan Hermes');
+  stat('Agent ≥ '+amb+'%',String(hot.length),hot.map(function(r){return r.name}).join(', ')||'tidak ada',hot.length?'warn':'');
+  stat('Ditahan',String(held.length),held.map(function(r){return r.name}).join(', ')||'tidak ada',held.length?'crit':'');
+  box.appendChild(st);
+
+  var asks=d.rows.filter(function(r){return r.request});
+  if(asks.length){
+    box.appendChild(h('h2',null,'Permintaan tambahan kuota'));
+    asks.forEach(function(r){
+      var c=h('div','panel qask'),hd=h('div','hd');
+      hd.appendChild(h('span','pill w','perlu persetujuan'));hd.appendChild(h('b',null,r.name+' minta tambahan kuota'));
+      hd.appendChild(h('span','desc',when(r.request.t)));c.appendChild(hd);
+      c.appendChild(h('p',null,'Pemakaian '+r.name+' '+PER_LABEL[r.period]+' sudah '+Math.round(r.pct)+'% ('+ftok(r.tokens)+' dari '+ftok(r.cap)+' token). Perkiraan sampai akhir periode: '+ftok(r.proj)+' token.'+(r.held?' Tugas barunya sedang ditahan.':'')));
+      var f=h('div','qform'),w=h('div');w.appendChild(h('label',null,'Tambahan (juta token)'));
+      var inp=h('input');inp.type='number';inp.min='0.001';inp.step='0.1';inp.value=String(+(r.request.suggest/1e6).toFixed(3));w.appendChild(inp);f.appendChild(w);
+      var ok=h('button','btn','Setujui'),no=h('button','btn sec','Tolak'),m=h('span','msg');
+      ok.onclick=function(){var v=Math.round(parseFloat(inp.value)*1e6);if(!(v>=1000)){m.className='msg err';m.textContent='Isi jumlah tambahan';return}
+        angPost('/api/anggaran/decide',{pos:r.key,decision:'setuju',amount:v},m)};
+      no.onclick=function(){angPost('/api/anggaran/decide',{pos:r.key,decision:'tolak'},m)};
+      f.appendChild(ok);f.appendChild(no);f.appendChild(m);c.appendChild(f);box.appendChild(c);
+    });
+  }
+
+  box.appendChild(h('h2',null,'Kuota per agent'));
+  var form=h('div');
+  var rows=d.rows.map(function(r){
+    var nm=h('div');nm.appendChild(h('div','name',r.name));nm.appendChild(h('div','s',r.runtime+(r.main?'':' · anggota')));
+    var kuota=r.cap?ftok(r.cap)+' '+PER_EVERY[r.period]+(r.bonus?' (+'+ftok(r.bonus)+')':''):'tanpa batas';
+    var used=h('div'),status;
+    if(r.unmeasured){used.textContent='belum terukur';status=h('span','pill m','belum')}
+    else if(r.error){used.textContent='tidak terbaca';status=h('span','pill m','?')}
+    else{
+      used.appendChild(h('div',null,ftok(r.tokens)+' '+PER_LABEL[r.period]));
+      r.models.slice(0,3).forEach(function(m){used.appendChild(h('div','s',shortModel(m.model)+': '+ftok(m.tokens)+(m.sub?' · langganan':'')))});
+      if(r.cap){used.appendChild(qBar(r,amb));used.appendChild(h('div','qpct',Math.round(r.pct)+'% · perkiraan akhir '+ftok(r.proj)))}
+      status=r.held?h('span','pill c','ditahan'):r.pct==null?h('span','pill m','tanpa batas'):r.pct>=100?h('span','pill c','penuh'):r.pct>=amb?h('span','pill w','≥ '+amb+'%'):h('span','pill g','aman');
+    }
+    var cost=h('div');
+    if(!r.unmeasured&&!r.error){cost.appendChild(h('div',null,r.rp?rp(r.rp):'–'));if(r.sub_tokens)cost.appendChild(h('div','s',ftok(r.sub_tokens)+' lewat langganan'))}
+    var act=h('div'),ed=h('button','btn sec','Atur');ed.onclick=function(){angForm(form,r)};act.appendChild(ed);
+    if(r.held){var rl=h('button','btn sec','Buka tahanan'),m=h('span','msg');rl.onclick=function(){if(!confirm('Buka tahanan '+r.name+' tanpa menambah kuota? Sampai periode berganti, agent ini tidak ditahan lagi.'))return;angPost('/api/anggaran/release',{pos:r.key},m)};act.appendChild(rl);act.appendChild(m)}
+    return [nm,kuota,used,cost,status,act];
+  });
+  box.appendChild(table([['Agent'],['Kuota'],['Terpakai'],['Perkiraan biaya',1],['Status'],['']],rows));
+  box.appendChild(form);
+  box.appendChild(h('p','note','Token = masukan + keluaran + baca/tulis cache, sama dengan angka di tab Agent. Perkiraan biaya memakai harga per token yang dicatat OpenClaw dan Hermes sendiri, dikali kurs di bawah. Model langganan (Claude, ChatGPT) tidak dirupiahkan. Agent CLI belum terukur. Anggota tim Flash memakai kuota Flash.'));
+
+  box.appendChild(h('h2',null,'Riwayat'));
+  var ev=h('div','panel');
+  if(!d.events.length)ev.appendChild(h('p','desc','Belum ada kejadian.'));
+  d.events.slice(0,30).forEach(function(e){var r=h('div','qev'),t=h('time',null,when(e.t));r.appendChild(t);r.appendChild(document.createTextNode(e.text));ev.appendChild(r)});
+  box.appendChild(ev);
+
+  box.appendChild(h('h2',null,'Pengaturan'));
+  var sp=h('div','panel'),sf=h('div','qform');
+  var k1=h('div');k1.appendChild(h('label',null,'Kurs (Rp per dolar)'));var ku=h('input');ku.type='number';ku.min='1000';ku.step='100';ku.value=String(d.settings.kurs);k1.appendChild(ku);sf.appendChild(k1);
+  var k2=h('div');k2.appendChild(h('label',null,'Ambang tanya (%)'));var am=h('input');am.type='number';am.min='50';am.max='95';am.value=String(amb);k2.appendChild(am);sf.appendChild(k2);
+  var sv=h('button','btn','Simpan'),sm=h('span','msg');sv.onclick=function(){angPost('/api/anggaran/settings',{kurs:parseFloat(ku.value),ambang:parseInt(am.value,10)},sm)};
+  sf.appendChild(sv);sf.appendChild(sm);sp.appendChild(sf);box.appendChild(sp);
+
+  var foot=h('div','bar'),rf=h('button','btn sec','Hitung ulang');
+  rf.onclick=function(){rf.disabled=true;rf.textContent='Menghitung…';angView(true)};
+  foot.appendChild(rf);foot.appendChild(h('span','desc','Dihitung '+when(d.ts)+'. Diperiksa otomatis tiap 15 menit.'+(d.unread&&d.unread.length?' Sebagian tidak terbaca: '+d.unread.join(', '):'')));
+  box.appendChild(foot);
+}
+function angForm(box,r){
+  box.textContent='';
+  var p=h('div','panel');p.appendChild(h('h2',null,'Kuota '+r.name));
+  var f=h('div','qform');
+  var a=h('div');a.appendChild(h('label',null,'Kuota (juta token, 0 = tanpa batas)'));var li=h('input');li.type='number';li.min='0';li.step='0.1';li.value=String(+((r.limit||0)/1e6).toFixed(3));a.appendChild(li);f.appendChild(a);
+  var b=h('div');b.appendChild(h('label',null,'Periode'));var pe=h('select');[['hari','Harian'],['minggu','Mingguan (mulai Senin)'],['bulan','Bulanan']].forEach(function(x){var o=h('option',null,x[1]);o.value=x[0];pe.appendChild(o)});pe.value=r.period;b.appendChild(pe);f.appendChild(b);
+  var c=h('div');c.appendChild(h('label',null,'Di 100%'));var ac=h('select');[['tahan','Tahan tugas baru'],['kabar','Hanya beri tahu']].forEach(function(x){var o=h('option',null,x[1]);o.value=x[0];ac.appendChild(o)});ac.value=r.action||'tahan';c.appendChild(ac);f.appendChild(c);
+  var sv=h('button','btn','Simpan'),bt=h('button','btn sec','Batal'),m=h('span','msg');
+  sv.onclick=function(){var v=parseFloat(li.value);if(!(v>=0)){m.className='msg err';m.textContent='Isi angka';return}
+    angPost('/api/anggaran/set',{pos:r.key,limit:Math.round(v*1e6),period:pe.value,action:ac.value},m)};
+  bt.onclick=function(){box.textContent=''};
+  f.appendChild(sv);f.appendChild(bt);f.appendChild(m);p.appendChild(f);
+  if(r.system==='claude')p.appendChild(h('p','desc','Claude memakai langganan sendiri; kuota di sini hanya untuk memantau, Claude tidak ditahan.'));
+  else if(r.system==='openclaw'&&!r.main)p.appendChild(h('p','desc','Saat ditahan, tugas terjadwal agent ini dimatikan sementara.'));
+  else p.appendChild(h('p','desc','Saat ditahan: tugas terjadwal agent ini dimatikan sementara dan kiriman Papan Tugas untuknya disimpan dulu. Chat langsung Anda tetap jalan.'));
+  box.appendChild(p);p.scrollIntoView({behavior:'smooth',block:'center'});li.focus();
+}
+
 (function(){
   if(location.hash==='#rem'){showTab('rem');return}
   var pm=location.hash.match(/^#papan(?:\/([A-Z]-[0-9]+))?$/);
   if(pm){if(pm[1])PP.open=pm[1];showTab('papan');return}
-  var hv={'#sesi':'sesi','#cron':'cron','#log':'log','#skill':'skill','#pasang':'pasang','#koneksi':'koneksi'}[location.hash];
+  var hv={'#organisasi':'org','#anggaran':'ang','#sesi':'sesi','#cron':'cron','#log':'log','#skill':'skill','#pasang':'pasang','#koneksi':'koneksi'}[location.hash];
   if(hv){showTab(hv);return}
   var m=location.hash.match(/^#agent(?:\/([a-z]+)\/([a-z0-9_-]+))?$/);
   if(!m)return;

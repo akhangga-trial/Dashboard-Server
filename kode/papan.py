@@ -332,16 +332,41 @@ def queue(kind, ws, line):
             tm.start()
 
 
+HOLD = None  # diisi agentd: ws -> True bila kiriman ke agent ditahan (kuota token habis)
+
+
 def flush(kind, ws):
     with olock:
         lines = outbox[kind].pop(ws, [])
         otimer.pop((kind, ws), None)
     if not lines:
         return
+    if kind == "agent" and HOLD and WS.get(ws, {}).get("system") != "claude" and HOLD(ws):
+        with lock:
+            load().setdefault("held", {}).setdefault(ws, []).extend(lines)
+            save()
+        print("papan: kiriman ke %s ditahan (kuota habis), %d baris" % (ws, len(lines)), flush=True)
+        return
     try:
         (send_owner if kind == "owner" else send_agent)(ws, lines)
     except Exception as e:
         print("papan: pesan %s/%s gagal: %r" % (kind, ws, e), flush=True)
+
+
+def release(ws):
+    """Kirim kiriman yang ditahan selama kuota habis. Mengembalikan jumlah barisnya."""
+    with lock:
+        lines = load().get("held", {}).pop(ws, [])
+        if lines:
+            save()
+    if lines:
+        def go():
+            try:
+                send_agent(ws, ["(tertahan selama kuota habis)"] + lines)
+            except Exception as e:
+                print("papan: kiriman tertahan ke %s gagal: %r" % (ws, e), flush=True)
+        threading.Thread(target=go, daemon=True).start()
+    return len(lines)
 
 
 def link(tid=None):
