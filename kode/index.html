@@ -470,8 +470,8 @@ button.onode:hover{border-color:var(--ink2)}
 .kbi{border-top:1px solid var(--grid);padding:10px 0}.kbi.new{border-left:3px solid var(--warn);padding-left:10px}
 .kbt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:2px}
 .smx th:not(:first-child),.smx td:not(:first-child){text-align:center;width:90px}
-.wiz{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:5vh 12px}
-.wizc{background:var(--bg);border:1px solid var(--border);border-radius:12px;max-width:720px;width:100%;padding:20px 22px}
+.wiz{position:fixed;inset:0;background:rgba(0,0,0,.72);backdrop-filter:blur(3px);z-index:50;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:5vh 12px}
+.wizc{background:var(--page);box-shadow:0 12px 40px rgba(0,0,0,.5);border:1px solid var(--border);border-radius:12px;max-width:720px;width:100%;padding:20px 22px}
 .wizs{display:flex;gap:14px;flex-wrap:wrap;font:12px var(--mono);color:var(--muted);margin-bottom:6px}.wizs .on{color:var(--ink);font-weight:700}.wizs .ok{color:var(--ink2)}
 .wizl{margin:6px 0 12px;padding-left:20px;line-height:1.7}.wizw{margin:8px 0;padding:12px}.wizk{display:block;margin:8px 0;cursor:pointer}
 </style>
@@ -3021,7 +3021,7 @@ var WZ={open:false};
 function wizOpen(){
   api('/api/setelan').then(function(c){
     SET.cfg=c;var rt=c.runtime||{};
-    WZ={open:true,step:0,c:c,u:JSON.parse(JSON.stringify(c.umum)),tg:c.kabar.matrix.setuju.indexOf('telegram')>=0,harian:c.kabar.matrix.harian.indexOf('telegram')>=0,
+    WZ={open:true,step:0,c:c,u:Object.assign(JSON.parse(JSON.stringify(c.umum)),{menu:c.umum.menu&&c.umum.menu.length?c.umum.menu.slice():c.menu_ids.slice()}),tg:c.kabar.matrix.setuju.indexOf('telegram')>=0,harian:c.kabar.matrix.harian.indexOf('telegram')>=0,
       ws:c.ruang.map(function(r){var ok=r.system==='hermes'?!!rt.hermes:r.system==='claude'?!!rt.claude:r.system==='openclaw'?(rt.openclaw||[]).indexOf(r.agent)>=0:true;
         return {r:r,ok:ok,keep:ok||!!r.boss||r.tiket>0,main:r.main,tpl:-1}})};
     wizDraw();
