@@ -463,6 +463,13 @@ button.onode:hover{border-color:var(--ink2)}
 .pfx{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .pfields{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:12px}
 @media (max-width:900px){.ssplit{grid-template-columns:1fr}.sst{grid-template-columns:24px minmax(0,1fr) auto}.sst>input,.sst>.qpct{grid-column:2 / 3}.sst>select{grid-column:2 / -1}}
+.kbell{position:relative;background:none;border:1px solid var(--border);border-radius:8px;color:var(--ink2);width:36px;height:32px;cursor:pointer;flex:none}
+.kbell svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;vertical-align:middle}
+.kbell span{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;border-radius:9px;background:var(--warn);color:var(--on);font:700 10px/18px var(--mono);padding:0 4px;display:none}
+.kbell.on{color:var(--ink);border-color:var(--warn)}.kbell.on span{display:block}
+.kbi{border-top:1px solid var(--grid);padding:10px 0}.kbi.new{border-left:3px solid var(--warn);padding-left:10px}
+.kbt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;margin-top:2px}
+.smx th:not(:first-child),.smx td:not(:first-child){text-align:center;width:90px}
 </style>
 </head>
 <body>
@@ -498,6 +505,7 @@ button.onode:hover{border-color:var(--ink2)}
   <div class="topbar">
     <button id="menuBtn" aria-controls="side" aria-expanded="false">Menu</button>
     <h1 id="title">Server</h1>
+    <button id="kbBell" class="kbell" type="button" aria-label="Kabar" title="Kabar"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg><span></span></button>
     <span id="conn" role="status">Memuat…</span>
   </div>
 <div class="wrap">
@@ -2895,10 +2903,66 @@ function setPapan(box){
   b.appendChild(sv);b.appendChild(m);box.appendChild(b);
 }
 
-/* --- Kabar (tahap 2) --- */
+/* --- Kabar --- */
 function setKabar(box){
-  box.appendChild(h('h2',null,'Kabar'));
-  box.appendChild(h('p','desc','Pilihan kejadian mana dikirim ke Telegram, dashboard, atau email, plus jam tenang, sedang dibuat (tahap 2). Untuk sekarang kabar tetap dikirim seperti biasa: persetujuan, kuota, dan model cadangan lewat Telegram.'));
+  var c=SET.cfg,k=JSON.parse(JSON.stringify(c.kabar)),ev=c.kabar_events,pw={v:'',del:false};
+  box.appendChild(h('h2',null,'Ke mana kabar dikirim'));
+  box.appendChild(h('p','desc','Centang saluran untuk tiap kejadian. Dashboard = lonceng di kanan atas. Telegram dan email ikut aturan jam tenang dan penggabungan di bawah.'));
+  var card=h('div','card tw'),t=h('table','t smx'),hr=h('tr');
+  ['Kejadian','Telegram','Dashboard','Email'].forEach(function(x){hr.appendChild(h('th',null,x))});var th=h('thead');th.appendChild(hr);t.appendChild(th);
+  var tb=h('tbody');Object.keys(ev).forEach(function(e){var tr=h('tr');tr.appendChild(h('td',null,ev[e]));
+    ['telegram','dashboard','email'].forEach(function(ch){var td=h('td');td.appendChild(sToggle(k.matrix[e].indexOf(ch)>=0,function(v){
+      k.matrix[e]=k.matrix[e].filter(function(x){return x!==ch});if(v)k.matrix[e].push(ch)}));tr.appendChild(td)});tb.appendChild(tr)});
+  t.appendChild(tb);card.appendChild(t);box.appendChild(card);
+
+  box.appendChild(h('h2',null,'Telegram, jam tenang, ringkasan'));
+  var g=h('div','card sgrid');
+  var bot=sSel([['ruang','Bot agent ruang kerja (bawaan)'],['hermes','Selalu bot Hermes'],['openclaw','Selalu bot OpenClaw']],k.bot);bot.onchange=function(){k.bot=bot.value};
+  g.appendChild(sField('Bot Telegram',bot,'bawaan: kabar persetujuan datang dari bot agent-nya, jadi Anda bisa membalas "setuju C-3" langsung'));
+  var gb=sSel([['0','Langsung'],['300','Gabung per 5 menit'],['3600','Gabung per jam']],String(k.gabung));gb.onchange=function(){k.gabung=+gb.value};g.appendChild(sField('Penggabungan',gb));
+  var qa=h('div','sf');qa.appendChild(h('label',null,'Jam tenang'));var qr=h('div','bar');qr.style.marginTop='0';
+  qr.appendChild(sToggle(k.tenang.aktif,function(v){k.tenang.aktif=v}));var q1=sInput(k.tenang.mulai,'time'),q2=sInput(k.tenang.selesai,'time');q1.style.width=q2.style.width='110px';
+  q1.oninput=function(){k.tenang.mulai=q1.value};q2.oninput=function(){k.tenang.selesai=q2.value};qr.appendChild(q1);qr.appendChild(h('span',null,'sampai'));qr.appendChild(q2);qa.appendChild(qr);
+  qa.appendChild(h('div','qpct','Telegram dan email ditahan, lalu dikirim sekaligus setelah jam tenang. Lonceng dashboard tetap langsung.'));qa.classList.add('wide');g.appendChild(qa);
+  var hj=sInput(k.harian_jam,'time');hj.oninput=function(){k.harian_jam=hj.value};g.appendChild(sField('Jam ringkasan harian',hj,'aktif bila baris Ringkasan harian dicentang'));
+  var sa=sInput(k.server_ambang,'number');sa.min='50';sa.max='99';sa.oninput=function(){k.server_ambang=parseInt(sa.value,10)||90};g.appendChild(sField('Ambang disk/RAM (%)',sa));
+  box.appendChild(g);
+
+  box.appendChild(h('h2',null,'Email (SMTP)'));
+  var e=k.email,eg=h('div','card sgrid');
+  var eh=sInput(e.host);eh.placeholder='smtp.gmail.com';eh.oninput=function(){e.host=eh.value.trim()};eg.appendChild(sField('Server SMTP',eh));
+  var ep=sInput(e.port,'number');ep.oninput=function(){e.port=parseInt(ep.value,10)||0};eg.appendChild(sField('Port',ep));
+  var es=sSel([['starttls','STARTTLS (587)'],['ssl','SSL/TLS (465)'],['none','Tanpa enkripsi']],e.aman);es.onchange=function(){e.aman=es.value;if(e.aman==='ssl'&&e.port===587){e.port=465;ep.value='465'}else if(e.aman==='starttls'&&e.port===465){e.port=587;ep.value='587'}};eg.appendChild(sField('Keamanan',es));
+  var eu=sInput(e.user);eu.autocomplete='off';eu.oninput=function(){e.user=eu.value.trim()};eg.appendChild(sField('User',eu));
+  var epw=sInput('','password');epw.autocomplete='new-password';epw.placeholder=c.smtp_pass?'•••••• (tersimpan; isi untuk mengganti)':'password / app password';epw.oninput=function(){pw.v=epw.value};
+  eg.appendChild(sField('Password',epw,'disimpan terpisah, hanya bisa dibaca root, tidak ikut cadangan pengaturan'));
+  var ef=sInput(e.dari);ef.placeholder='kosong = sama dengan user';ef.oninput=function(){e.dari=ef.value.trim()};eg.appendChild(sField('Alamat pengirim',ef));
+  var et=sInput(e.ke);et.placeholder='anda@contoh.com (pisahkan koma)';et.oninput=function(){e.ke=et.value.trim()};var etf=sField('Kirim ke',et);etf.classList.add('wide');eg.appendChild(etf);
+  box.appendChild(eg);
+  box.appendChild(h('p','qpct','Gmail: aktifkan verifikasi 2 langkah lalu buat "App password" di akun Google; isi itu sebagai password, server smtp.gmail.com, STARTTLS 587.'));
+
+  var b=h('div','bar'),sv=h('button','btn','Simpan'),m=h('span','msg');
+  sv.onclick=function(){var body={kabar:k};if(pw.v)body.smtp_pass=pw.v;sSave('/api/setelan/kabar',body,m,function(){pw.v='';epw.value='';epw.placeholder=SET.cfg.smtp_pass?'•••••• (tersimpan; isi untuk mengganti)':'password / app password'})};
+  b.appendChild(sv);
+  ['telegram','email','dashboard'].forEach(function(ch){var x=h('button','btn sec','Tes '+ch);x.onclick=function(){m.className='msg';m.textContent='Mengirim uji '+ch+'… (simpan dulu bila baru diubah)';
+    api('/api/kabar/tes',{saluran:ch}).then(function(r){m.className='msg ok';m.textContent=r.text;if(ch==='dashboard')kabarPoll()}).catch(function(er){m.className='msg err';m.textContent=emsg(er)})};b.appendChild(x)});
+  b.appendChild(m);box.appendChild(b);
+}
+/* Lonceng kabar */
+var KB={unread:0,timer:null};
+function kabarPoll(){
+  clearTimeout(KB.timer);
+  api('/api/kabar').then(function(r){KB.unread=r.unread;KB.data=r;var b=$('kbBell');if(b){b.querySelector('span').textContent=r.unread?String(r.unread):'';b.classList.toggle('on',!!r.unread)}})
+    .catch(function(){}).then(function(){KB.timer=setTimeout(kabarPoll,60000)});
+}
+function kabarOpen(){
+  var dr=papanDrawer();PP.open=null;dr.textContent='';
+  var hd=h('div','pdh'),x=h('button','btn sec','Tutup');x.onclick=papanClose;hd.appendChild(h('span','idn','Kabar'));hd.appendChild(x);dr.appendChild(hd);
+  var d=KB.data||{items:[],events:{}};
+  if(!d.items.length)dr.appendChild(h('p','desc','Belum ada kabar. Atur kejadian yang masuk ke sini di Pengaturan → Kabar.'));
+  d.items.forEach(function(it){var r=h('div','kbi'+(it.baca?'':' new'));r.appendChild(h('div','qpct',dateStr(it.t)+' · '+(d.events[it.ev]||it.ev)));r.appendChild(h('div','kbt',it.text));dr.appendChild(r)});
+  var st=h('button','btn sec','Atur kabar');st.onclick=function(){papanClose();SET.tab='kabar';showTab('setelan')};var bb=h('div','bar');bb.appendChild(st);dr.appendChild(bb);
+  if(KB.unread)api('/api/kabar/baca',{}).then(kabarPoll);
 }
 /* --- Pemasangan pertama (tahap 3) --- */
 function setAwal(box){
@@ -3333,6 +3397,7 @@ function angForm(box,r){
   if(m[1])agentDetail({system:m[1],id:m[2]});else showTab('agents');
 })();
 setelanBoot();
+$('kbBell').onclick=kabarOpen;kabarPoll();
 </script>
 </body>
 </html>

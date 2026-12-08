@@ -153,7 +153,7 @@ def setelan_load():
         raw = {"umum": {"pemilik": OWNER}, "ruang": {k: _cfg_ws(w) for k, w in DEFAULT_WS.items()}}
         seeded = True
     cfg = {"versi": 1, "umum": _merge(UMUM_DEFAULT, raw.get("umum")), "papan": _merge(PAPAN_DEFAULT, raw.get("papan")),
-           "ruang": raw.get("ruang") or {}, "kabar": raw.get("kabar") or {}}
+           "ruang": raw.get("ruang") or {}, "kabar": _merge(KABAR_DEFAULT, raw.get("kabar"))}
     cfg["umum"]["pemilik"] = cfg["umum"]["pemilik"] or "Pemilik"
     CFG.clear()
     CFG.update(cfg)
@@ -322,7 +322,8 @@ def setelan_public():
     count = {}
     for t in load()["tickets"]:
         count[t["ws"]] = count.get(t["ws"], 0) + 1
-    return {"umum": CFG["umum"], "papan": CFG["papan"], "kabar": CFG.get("kabar") or {},
+    return {"umum": CFG["umum"], "papan": CFG["papan"], "kabar": kcfg(), "kabar_events": EVENTS,
+            "smtp_pass": bool(smtp_password()),
             "ruang": [dict(c, id=k, tiket=count.get(k, 0),
                            aktif=sum(1 for t in tickets_of(k) if t["status"] not in ("selesai", "batal")))
                       for k, c in CFG["ruang"].items()],
@@ -451,6 +452,298 @@ def op_setelan_pulihkan(req):
         return setelan_public()
 
 
+# ---------------------------------------------------------------- kabar ke pemilik (Pengaturan → Kabar)
+# Satu pintu untuk semua kabar ke pemilik: tiap kejadian dikirim ke saluran yang dipilih di tabel
+# kabar (Telegram, dashboard, email). Telegram dan email bisa digabung dan ditahan selama jam tenang.
+EVENTS = {"setuju": "Butuh persetujuan atau unggahan Anda", "kuota": "Kuota agent (ambang, penuh, jalan lagi)",
+          "cadangan": "Agent pindah ke model cadangan", "selesai": "Tiket selesai atau dibatalkan",
+          "koordinator": "Kabar tiket untuk koordinator (Claude)", "server": "Server: disk atau RAM hampir penuh",
+          "harian": "Ringkasan harian"}
+CHANNELS = ("telegram", "dashboard", "email")
+KABAR_DEFAULT = {
+    "matrix": {"setuju": ["telegram", "dashboard"], "kuota": ["telegram", "dashboard"],
+               "cadangan": ["telegram", "dashboard"], "selesai": ["dashboard"],
+               "koordinator": ["telegram", "dashboard"], "server": ["telegram", "dashboard"], "harian": []},
+    "bot": "ruang", "tenang": {"aktif": False, "mulai": "22:00", "selesai": "05:00"}, "gabung": 0,
+    "harian_jam": "07:00", "server_ambang": 90,
+    "email": {"host": "", "port": 587, "aman": "starttls", "user": "", "dari": "", "ke": ""},
+}
+KABAR_FEED = os.environ.get("SD_KABAR", "/var/lib/server-dash/kabar.json")
+SMTP_PASS = os.environ.get("SD_SMTP_PASS", "/var/lib/server-dash/smtp-pass")
+HHMM_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+EMAIL_RE = re.compile(r"^[^@\s,;<>]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,190}$")
+klock = threading.Lock()
+kout = {"telegram": [], "email": []}  # [(rute, teks, kejadian)]
+ktimer = {"t": None}
+LOCAL_TIME = None  # diisi agentd: fungsi → datetime sekarang di zona waktu pengaturan
+
+
+def kcfg():
+    return _merge(KABAR_DEFAULT, CFG.get("kabar") or {})
+
+
+def feed_load():
+    try:
+        with open(KABAR_FEED) as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return {"items": []}
+
+
+def feed_save(d):
+    tmp = KABAR_FEED + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, KABAR_FEED)
+
+
+def notify(ev, text, ws=None):
+    """Kirim satu kabar ke pemilik lewat saluran yang dipilih untuk kejadian ini."""
+    k = kcfg()
+    chans = k["matrix"].get(ev, [])
+    if "dashboard" in chans:
+        with klock:
+            d = feed_load()
+            d["items"].append({"t": time.time(), "ev": ev, "text": text[:3000], "ws": ws or "", "baca": False})
+            del d["items"][:-300]
+            feed_save(d)
+    route = ("ws:" + ws) if (ws and k["bot"] == "ruang" and ws in WS) else ("openclaw" if k["bot"] == "openclaw" else "hermes")
+    out = [c for c in ("telegram", "email") if c in chans]
+    if not out:
+        return
+    with klock:
+        for c in out:
+            kout[c].append((route, text, ev))
+    kschedule(k["gabung"])
+
+
+def quiet_left(k=None):
+    """Detik sampai jam tenang berakhir (0 bila sedang tidak tenang)."""
+    k = k or kcfg()
+    q = k["tenang"]
+    if not q["aktif"] or not LOCAL_TIME:
+        return 0
+    now = LOCAL_TIME()
+    mins = now.hour * 60 + now.minute
+    a = int(q["mulai"][:2]) * 60 + int(q["mulai"][3:])
+    b = int(q["selesai"][:2]) * 60 + int(q["selesai"][3:])
+    inside = (a <= mins < b) if a < b else (mins >= a or mins < b)
+    if not inside or a == b:
+        return 0
+    return ((b - mins) % 1440) * 60 - now.second
+
+
+def kschedule(delay):
+    with klock:
+        if ktimer["t"]:
+            return
+        tm = threading.Timer(max(delay, 0.5), kflush)
+        tm.daemon = True
+        ktimer["t"] = tm
+        tm.start()
+
+
+def kflush():
+    with klock:
+        ktimer["t"] = None
+    k = kcfg()
+    wait = quiet_left(k)
+    if wait > 0:
+        print("kabar: jam tenang, ditahan %d menit" % (wait // 60), flush=True)
+        kschedule(wait + 5)
+        return
+    with klock:
+        tg, em = kout["telegram"][:], kout["email"][:]
+        kout["telegram"].clear()
+        kout["email"].clear()
+    groups = {}
+    for route, text, _ev in tg:
+        groups.setdefault(route, []).append(text)
+    for route, texts in groups.items():
+        try:
+            tg_send(route, "\n\n".join(texts))
+        except Exception as e:
+            print("kabar: Telegram gagal (%s): %r" % (route, e), flush=True)
+    if em:
+        evs = sorted({ev for _r, _t, ev in em})
+        subj = "%s · %s" % (CFG.get("umum", UMUM_DEFAULT)["nama"],
+                            EVENTS[evs[0]] if len(evs) == 1 else "%d kabar" % len(em))
+        try:
+            email_send(k["email"], subj, "\n\n---\n\n".join(t for _r, t, _e in em))
+        except Exception as e:
+            print("kabar: email gagal: %r" % (e,), flush=True)
+
+
+def tg_openclaw(msg):
+    if not re.match(r"^-?[0-9]{3,20}$", TG_CHAT):
+        print("papan: SD_TG_CHAT belum diisi, kabar lewat bot OpenClaw dilewati", flush=True)
+        return
+    r = subprocess.run(["runuser", "-l", "openclaw", "-c",
+                        'openclaw message send --channel telegram --target %s --message "$(cat)"' % TG_CHAT],
+                       input=msg.encode(), capture_output=True, timeout=120)
+    print("papan: pesan Telegram (bot OpenClaw) kode %d" % r.returncode, flush=True)
+
+
+def tg_send(route, msg):
+    if route.startswith("ws:"):
+        w = WS.get(route[3:])
+        route = "openclaw" if w and w["system"] == "openclaw" else "hermes"
+    (tg_openclaw if route == "openclaw" else tg_hermes)(msg)
+
+
+def smtp_password():
+    try:
+        with open(SMTP_PASS) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def email_send(e, subject, body):
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    if not e.get("host") or not e.get("ke"):
+        raise Err("email belum diatur")
+    m = EmailMessage()
+    m["Subject"] = subject
+    m["From"] = e.get("dari") or e.get("user")
+    m["To"] = e["ke"]
+    m.set_content(body)
+    ctx = ssl.create_default_context()
+    if e["aman"] == "ssl":
+        s = smtplib.SMTP_SSL(e["host"], int(e["port"]), context=ctx, timeout=30)
+    else:
+        s = smtplib.SMTP(e["host"], int(e["port"]), timeout=30)
+        if e["aman"] == "starttls":
+            s.starttls(context=ctx)
+    try:
+        pw = smtp_password()
+        if e.get("user") and pw:
+            s.login(e["user"], pw)
+        s.send_message(m)
+    finally:
+        try:
+            s.quit()
+        except Exception:
+            pass
+    print("kabar: email terkirim ke %s" % e["ke"], flush=True)
+
+
+def v_kabar(k):
+    if not isinstance(k, dict):
+        raise Err("permintaan tidak sah")
+    mx = k.get("matrix")
+    if not isinstance(mx, dict):
+        raise Err("tabel kabar tidak sah")
+    out = {"matrix": {}}
+    for ev in EVENTS:
+        ch = mx.get(ev) or []
+        if not isinstance(ch, list) or any(c not in CHANNELS for c in ch):
+            raise Err("saluran kabar tidak sah")
+        out["matrix"][ev] = sorted(set(ch), key=CHANNELS.index)
+    if k.get("bot") not in ("ruang", "hermes", "openclaw"):
+        raise Err("pilihan bot tidak dikenal")
+    out["bot"] = k["bot"]
+    q = k.get("tenang") or {}
+    if not HHMM_RE.match(str(q.get("mulai", ""))) or not HHMM_RE.match(str(q.get("selesai", ""))):
+        raise Err("jam tenang harus JJ:MM")
+    out["tenang"] = {"aktif": bool(q.get("aktif")), "mulai": q["mulai"], "selesai": q["selesai"]}
+    if k.get("gabung") not in (0, 300, 3600):
+        raise Err("pilihan penggabungan tidak dikenal")
+    out["gabung"] = k["gabung"]
+    if not HHMM_RE.match(str(k.get("harian_jam", ""))):
+        raise Err("jam ringkasan harian harus JJ:MM")
+    out["harian_jam"] = k["harian_jam"]
+    out["server_ambang"] = _int(k.get("server_ambang", 90), "ambang server", 50, 99)
+    e = k.get("email") or {}
+    em = {"host": text(e.get("host"), 190, "server SMTP"), "port": _int(e.get("port", 587), "port SMTP", 1, 65535),
+          "aman": e.get("aman"), "user": text(e.get("user"), 190, "user SMTP"), "dari": text(e.get("dari"), 190, "alamat pengirim"),
+          "ke": text(e.get("ke"), 400, "alamat tujuan")}
+    if em["aman"] not in ("starttls", "ssl", "none"):
+        raise Err("keamanan SMTP tidak dikenal")
+    if em["host"] and not HOST_RE.match(em["host"]):
+        raise Err("server SMTP tidak sah")
+    for a in [x.strip() for x in em["ke"].split(",") if x.strip()] + ([em["dari"]] if em["dari"] else []):
+        if not EMAIL_RE.match(a):
+            raise Err("alamat email tidak sah: %s" % a)
+    if any("email" in v for v in out["matrix"].values()) and not (em["host"] and em["ke"]):
+        raise Err("isi server SMTP dan alamat tujuan dulu, atau matikan kolom email")
+    out["email"] = em
+    return out
+
+
+def op_setelan_kabar(req):
+    k = v_kabar(req.get("kabar"))
+    pw = req.get("smtp_pass")
+    with lock:
+        CFG["kabar"] = k
+        _apply_and_save()
+    if isinstance(pw, str) and pw:
+        if len(pw) > 300 or "\n" in pw:
+            raise Err("password SMTP tidak sah")
+        tmp = SMTP_PASS + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(pw)
+        os.replace(tmp, SMTP_PASS)
+    elif pw == "" and req.get("hapus_pass"):
+        try:
+            os.unlink(SMTP_PASS)
+        except FileNotFoundError:
+            pass
+    with lock:
+        return setelan_public()
+
+
+def op_kabar_tes(req):
+    """Kirim kabar uji langsung (tanpa gabung/jam tenang) ke satu saluran."""
+    ch = req.get("saluran")
+    k = kcfg()
+    msg = "✅ Uji kabar dari %s. Kalau pesan ini sampai, saluran ini sudah benar." % CFG["umum"]["nama"]
+    if ch == "email":
+        try:
+            email_send(k["email"], "%s · uji kabar" % CFG["umum"]["nama"], msg)
+        except Err:
+            raise
+        except Exception as e:
+            raise Err("email gagal: %s" % (str(e)[:300] or type(e).__name__))
+        return {"ok": True, "text": "Email uji terkirim ke " + k["email"]["ke"]}
+    if ch == "telegram":
+        tg_send("openclaw" if k["bot"] == "openclaw" else "hermes", msg)
+        return {"ok": True, "text": "Pesan uji dikirim lewat bot %s" % ("OpenClaw" if k["bot"] == "openclaw" else "Hermes")}
+    if ch == "dashboard":
+        notify_feed_only(msg)
+        return {"ok": True, "text": "Kabar uji masuk ke lonceng dashboard"}
+    raise Err("saluran tidak dikenal")
+
+
+def notify_feed_only(text):
+    with klock:
+        d = feed_load()
+        d["items"].append({"t": time.time(), "ev": "uji", "text": text, "ws": "", "baca": False})
+        del d["items"][:-300]
+        feed_save(d)
+
+
+def op_kabar(req):
+    with klock:
+        d = feed_load()
+    items = list(reversed(d["items"]))[:100]
+    return {"items": items, "unread": sum(1 for x in d["items"] if not x["baca"]), "events": EVENTS}
+
+
+def op_kabar_baca(req):
+    with klock:
+        d = feed_load()
+        for x in d["items"]:
+            x["baca"] = True
+        feed_save(d)
+    return {"ok": True}
+
+
 def setelan_tick():
     """Tiap menit: langkah tunggu yang sudah lewat, pengingat, dan arsip otomatis."""
     now = time.time()
@@ -535,6 +828,10 @@ def text(v, limit=TEXT_MAX, field="isi"):
 
 def log(t, by, msg, kind=""):
     t["log"].append({"t": time.time(), "by": by, "text": msg[:2000], "k": kind})
+    if kind == "done" or (kind == "no" and msg.startswith("Dibatalkan")):
+        w = WS.get(t["ws"], {})
+        notify("selesai", "%s %s · %s \"%s\" (%s)%s" % ("✅" if kind == "done" else "✕", w.get("label", t["ws"]), t["id"],
+                                                         t["title"], msg[:300], "\n" + link(t["id"]) if link(t["id"]) else ""))
     del t["log"][:-LOG_KEEP]
     t["updated"] = time.time()
     # Tiket kiriman koordinator: kabarkan gerakannya kembali ke kotak masuk koordinator.
@@ -823,23 +1120,13 @@ def tg_hermes(msg):
 def send_owner(ws, lines):
     w = WS[ws]
     if w["system"] in ("claude", "cli"):
-        tg_hermes("🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard, atau balas ke Claude." %
-                  (w["label"], len(lines), "\n".join(lines)))
+        notify("setuju", "🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard, atau balas ke Claude." %
+               (w["label"], len(lines), "\n".join(lines)))
         return
     msg = ("🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard, atau balas ke %s, "
            "misalnya \"setuju %s\" atau \"revisi %s: alasannya\"." %
            (w["label"], len(lines), "\n".join(lines), w["main"], lines[0].split()[1], lines[0].split()[1]))
-    if w["system"] == "hermes":
-        r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes send -t %s -q -f -" % hermes_target()],
-                           input=msg.encode(), capture_output=True, timeout=120)
-    else:
-        if not re.match(r"^-?[0-9]{3,20}$", TG_CHAT):
-            print("papan: SD_TG_CHAT belum diisi, pemberitahuan OpenClaw dilewati", flush=True)
-            return
-        r = subprocess.run(["runuser", "-l", "openclaw", "-c",
-                            'openclaw message send --channel telegram --target %s --message "$(cat)"' % TG_CHAT],
-                           input=msg.encode(), capture_output=True, timeout=120)
-    print("papan: pemberitahuan ke pemilik (%s, %d tiket) kode %d" % (ws, len(lines), r.returncode), flush=True)
+    notify("setuju", msg, ws=ws)
 
 
 def tell_agent(t, line):
@@ -864,7 +1151,7 @@ def send_agent(ws, lines):
             for ln in lines:
                 inbox_put(ws, ln)
             save()
-        tg_hermes("📬 Papan Tugas · kabar untuk Claude:\n%s\n\nBalas \"cek papan\" ke Claude kalau mau ditindaklanjuti." % "\n".join(lines))
+        notify("koordinator", "📬 Papan Tugas · kabar untuk Claude:\n%s\n\nBalas \"cek papan\" ke Claude kalau mau ditindaklanjuti." % "\n".join(lines))
         return
     msg = ("[Papan Tugas · %s] Kabar baru di papan (dari %s atau koordinator):\n%s\n\n"
            "Kerjakan sesuai alur papan (skill papan-tugas). Detail tiket: `papan lihat <nomor>`. "
@@ -1554,4 +1841,6 @@ def start(invalidate=None):
 
 
 DASH_OPS.update({"setelan": op_setelan, "setelan_umum": op_setelan_umum, "setelan_papan": op_setelan_papan,
-                 "ruang_set": op_ruang_set, "ruang_hapus": op_ruang_hapus, "setelan_pulihkan": op_setelan_pulihkan})
+                 "ruang_set": op_ruang_set, "ruang_hapus": op_ruang_hapus, "setelan_pulihkan": op_setelan_pulihkan,
+                 "setelan_kabar": op_setelan_kabar, "kabar_tes": op_kabar_tes, "kabar": op_kabar, "kabar_baca": op_kabar_baca})
+DASH_READ |= {"kabar"}

@@ -686,6 +686,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply({"op": "setelan"})
             return
+        if path == "/api/kabar":
+            if self.need_ctl():
+                self.ctl_reply({"op": "kabar"})
+            return
         if path == "/api/struktur":
             if self.need_ctl():
                 self.ctl_reply({"op": "struktur"})
@@ -767,7 +771,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/struktur/set": "struktur_set", "/api/papan/fields": "papan_fields",
                    "/api/setelan/umum": "setelan_umum", "/api/setelan/papan": "setelan_papan",
                    "/api/setelan/ruang": "ruang_set", "/api/setelan/ruang-hapus": "ruang_hapus",
-                   "/api/setelan/pulihkan": "setelan_pulihkan",
+                   "/api/setelan/pulihkan": "setelan_pulihkan", "/api/setelan/kabar": "setelan_kabar",
+                   "/api/kabar/tes": "kabar_tes", "/api/kabar/baca": "kabar_baca",
                    "/api/anggaran/set": "ang_set", "/api/anggaran/decide": "ang_decide",
                    "/api/anggaran/release": "ang_release", "/api/anggaran/settings": "ang_settings",
                    "/api/mcp/test": "mcp_test", "/api/mcp/toggle": "mcp_toggle", "/api/mcp/remove": "mcp_remove"}

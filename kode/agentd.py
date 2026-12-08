@@ -4333,13 +4333,11 @@ def ang_event(kind, key, text):
     print("anggaran: %s" % text[:300], flush=True)
 
 
-def ang_tell_owner(text):
-    def go():
-        try:
-            papan.tg_hermes(text + ("\n\n%s/#anggaran" % papan.URL if papan.URL else ""))
-        except Exception as e:
-            print("anggaran: kabar Telegram gagal: %r" % e, flush=True)
-    threading.Thread(target=go, daemon=True).start()
+def ang_tell_owner(text, ev="kuota"):
+    try:
+        papan.notify(ev, text + ("\n\n%s/#anggaran" % papan.URL if papan.URL else ""))
+    except Exception as e:
+        print("anggaran: kabar gagal: %r" % e, flush=True)
 
 
 def period(kind, now=None):
@@ -4551,7 +4549,7 @@ def ang_fallbacks(d, hm_raw, oc_rows, names):
         k = "fb|%s|%s" % (key, model)
         ang_event("cadangan", key, text)
         if now - float(seen.get(k) or 0) > ANG_FB_GAP:
-            ang_tell_owner("🔁 Model cadangan · " + text + " Biasanya karena model utama kena limit atau gagal.")
+            ang_tell_owner("🔁 Model cadangan · " + text + " Biasanya karena model utama kena limit atau gagal.", "cadangan")
         seen[k] = now
 
 
@@ -5071,6 +5069,65 @@ def setelan_changed(cfg):
 
 
 papan.AGENTS_FOR_WS = agents_for_ws
+papan.LOCAL_TIME = lambda: datetime.datetime.now(ZoneInfo(TZ))
+
+
+def mem_used_pct():
+    info = {}
+    with open("/proc/meminfo") as f:
+        for line in f:
+            k, v = line.split(":", 1)
+            info[k] = int(v.split()[0])
+    return 100.0 * (info["MemTotal"] - info.get("MemAvailable", info["MemFree"])) / info["MemTotal"]
+
+
+def kabar_loop():
+    """Tiap menit: peringatan disk/RAM (paling sering tiap 6 jam per jenis) dan ringkasan harian."""
+    sent = {"disk": 0, "ram": 0, "harian": ""}
+    while True:
+        time.sleep(60)
+        try:
+            k = papan.kcfg()
+            amb, now = k["server_ambang"], time.time()
+            du = shutil.disk_usage("/")
+            checks = {"disk": (100.0 * du.used / du.total, "Disk / terpakai %.0f%% (sisa %.1f GB)" % (
+                100.0 * du.used / du.total, du.free / 1e9)), "ram": (mem_used_pct(), "RAM terpakai %.0f%%" % mem_used_pct())}
+            for key, (pct, txt) in checks.items():
+                if pct >= amb and now - sent[key] >= 6 * 3600:
+                    sent[key] = now
+                    papan.notify("server", "⚠️ Server · %s, di atas ambang %d%%." % (txt, amb))
+            lt = datetime.datetime.now(ZoneInfo(TZ))
+            today = lt.strftime("%Y-%m-%d")
+            if lt.strftime("%H:%M") == k["harian_jam"] and sent["harian"] != today and k["matrix"].get("harian"):
+                sent["harian"] = today
+                papan.notify("harian", daily_summary())
+        except Exception as e:
+            print("kabar: galat pemeriksaan: %r" % (e,), flush=True)
+
+
+def daily_summary():
+    with papan.lock:
+        ts = papan.load()["tickets"]
+        day = time.time() - 86400
+        wait = [t for t in ts if t["status"] == "tunggu" and not t["archived"]]
+        done = [t for t in ts if t["status"] == "selesai" and t["updated"] >= day]
+        run = [t for t in ts if t["status"] == "kerja" and not t["archived"]]
+    lines = ["☀️ Ringkasan harian · %s" % papan.CFG["umum"]["nama"],
+             "Menunggu Anda: %d%s" % (len(wait), "".join("\n• %s %s" % (t["id"], t["title"]) for t in wait[:8])),
+             "Dikerjakan agent: %d" % len(run), "Selesai 24 jam terakhir: %d" % len(done)]
+    try:
+        amb = ang_get()["settings"]["ambang"]
+        rows = (angstate.get("data") or {}).get("rows") or []
+        hot = [r for r in rows if r.get("pct") is not None and r["pct"] >= amb]
+        if hot:
+            lines.append("Kuota ≥ %d%%: %s" % (amb, ", ".join("%s %.0f%%" % (r["name"], r["pct"]) for r in hot)))
+    except Exception:
+        pass
+    disk = shutil.disk_usage("/")
+    lines.append("Server: disk %.0f%%, RAM %.0f%%" % (100.0 * disk.used / disk.total, mem_used_pct()))
+    if papan.URL:
+        lines.append(papan.URL)
+    return "\n".join(lines)
 papan.SETELAN_CHANGED = setelan_changed
 
 
@@ -5128,6 +5185,7 @@ def main():
         cli_ws_register()
     papan.start()
     STARTED["v"] = True
+    threading.Thread(target=kabar_loop, daemon=True).start()
     # Panaskan data yang lambat dibuat supaya kunjungan pertama ke tab Agent tidak menunggu.
     def warm():
         for fn in (get_agents, oc_models, lambda: op_usage({}), lambda: op_work({}), lambda: op_conn({}),
