@@ -457,7 +457,7 @@ def send_agent(ws, lines):
         r = subprocess.run(["runuser", "-l", "openclaw", "-c", script], input=msg.encode(),
                            capture_output=True, timeout=1000)
     else:
-        r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes chat -Q --oneshot --source papan --query-file -"],
+        r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes chat -Q --oneshot --source tool --query-file -"],
                            input=msg.encode(), capture_output=True, timeout=1000)
     print("papan: pesan ke %s (%d baris) kode %d" % (w["main"], len(lines), r.returncode), flush=True)
 
