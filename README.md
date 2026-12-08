@@ -36,6 +36,8 @@ OpenCode, dan Antigravity. Tiap agent:
 - Alur kerja: ruang kerja (nama, ikon, awalan tiket, agent, label) dan langkah alurnya. Jenis langkah: dikerjakan agent, persetujuan pemilik, unggah berkas, atau tunggu sekian jam. Ada templat, serta ekspor/impor alur sebagai JSON untuk dibagikan.
 - Papan & tiket: nama, warna, dan tampil/sembunyi kolom; isian tiket (prioritas, tenggat, isian tambahan); pengingat dan arsip otomatis.
 - Kabar: tabel kejadian (persetujuan, kuota, model cadangan, tiket selesai, kabar koordinator, disk/RAM, ringkasan harian) per saluran (Telegram, lonceng dashboard, email lewat SMTP), jam tenang, penggabungan, dan tombol uji. Password SMTP disimpan terpisah di `/var/lib/server-dash/smtp-pass` (0600).
+- Pemasangan pertama: wizard yang muncul sekali saat `pengaturan.json` baru dibuat (bahasa, nama, agent yang terdeteksi dengan alur awalnya, kabar Telegram). Bisa dijalankan lagi dari tab ini.
+- Bahasa: Indonesia atau English. English menerjemahkan tampilan dashboard; teks dari agent, tiket, log, kabar Telegram, dan pesan galat server tetap seperti aslinya.
 - Umum & menu: nama dashboard, nama pemilik, zona waktu, warna, halaman pembuka, urutan dan tampil/sembunyi menu; unduh dan pulihkan cadangan pengaturan.
 
 Semua disimpan di `/var/lib/server-dash/pengaturan.json`. Kode hanya berisi contoh netral; pemasangan baru dimulai dengan ruang kerja contoh untuk OpenClaw, Hermes, dan Claude.

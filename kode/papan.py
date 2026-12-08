@@ -153,7 +153,8 @@ def setelan_load():
         raw = {"umum": {"pemilik": OWNER}, "ruang": {k: _cfg_ws(w) for k, w in DEFAULT_WS.items()}}
         seeded = True
     cfg = {"versi": 1, "umum": _merge(UMUM_DEFAULT, raw.get("umum")), "papan": _merge(PAPAN_DEFAULT, raw.get("papan")),
-           "ruang": raw.get("ruang") or {}, "kabar": _merge(KABAR_DEFAULT, raw.get("kabar"))}
+           "ruang": raw.get("ruang") or {}, "kabar": _merge(KABAR_DEFAULT, raw.get("kabar")),
+           "wizard": bool(raw.get("wizard")) or seeded}
     cfg["umum"]["pemilik"] = cfg["umum"]["pemilik"] or "Pemilik"
     CFG.clear()
     CFG.update(cfg)
@@ -323,7 +324,7 @@ def setelan_public():
     for t in load()["tickets"]:
         count[t["ws"]] = count.get(t["ws"], 0) + 1
     return {"umum": CFG["umum"], "papan": CFG["papan"], "kabar": kcfg(), "kabar_events": EVENTS,
-            "smtp_pass": bool(smtp_password()),
+            "smtp_pass": bool(smtp_password()), "wizard": bool(CFG.get("wizard")),
             "ruang": [dict(c, id=k, tiket=count.get(k, 0),
                            aktif=sum(1 for t in tickets_of(k) if t["status"] not in ("selesai", "batal")))
                       for k, c in CFG["ruang"].items()],
@@ -340,6 +341,14 @@ def op_setelan(req):
     ag = AGENTS_FOR_WS() if AGENTS_FOR_WS else {}
     with lock:
         return dict(setelan_public(), runtime=ag)
+
+
+def op_setelan_wizard(req):
+    """Wizard pemasangan pertama: selesai (atau dilewati), atau diminta tampil lagi."""
+    with lock:
+        CFG["wizard"] = bool(req.get("mulai")) and not req.get("selesai")
+        setelan_save()
+        return {"ok": True, "wizard": CFG["wizard"]}
 
 
 def op_setelan_umum(req):
@@ -1842,5 +1851,5 @@ def start(invalidate=None):
 
 DASH_OPS.update({"setelan": op_setelan, "setelan_umum": op_setelan_umum, "setelan_papan": op_setelan_papan,
                  "ruang_set": op_ruang_set, "ruang_hapus": op_ruang_hapus, "setelan_pulihkan": op_setelan_pulihkan,
-                 "setelan_kabar": op_setelan_kabar, "kabar_tes": op_kabar_tes, "kabar": op_kabar, "kabar_baca": op_kabar_baca})
+                 "setelan_kabar": op_setelan_kabar, "setelan_wizard": op_setelan_wizard, "kabar_tes": op_kabar_tes, "kabar": op_kabar, "kabar_baca": op_kabar_baca})
 DASH_READ |= {"kabar"}

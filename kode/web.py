@@ -771,7 +771,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/struktur/set": "struktur_set", "/api/papan/fields": "papan_fields",
                    "/api/setelan/umum": "setelan_umum", "/api/setelan/papan": "setelan_papan",
                    "/api/setelan/ruang": "ruang_set", "/api/setelan/ruang-hapus": "ruang_hapus",
-                   "/api/setelan/pulihkan": "setelan_pulihkan", "/api/setelan/kabar": "setelan_kabar",
+                   "/api/setelan/pulihkan": "setelan_pulihkan", "/api/setelan/kabar": "setelan_kabar", "/api/setelan/wizard": "setelan_wizard",
                    "/api/kabar/tes": "kabar_tes", "/api/kabar/baca": "kabar_baca",
                    "/api/anggaran/set": "ang_set", "/api/anggaran/decide": "ang_decide",
                    "/api/anggaran/release": "ang_release", "/api/anggaran/settings": "ang_settings",
