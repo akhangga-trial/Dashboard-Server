@@ -32,6 +32,13 @@ OpenCode, dan Antigravity. Tiap agent:
 - muncul di tab Agent bagian "Agent lain";
 - menerima tiket dari Papan Tugas dan menuliskan jawabannya sebagai catatan di tiket itu.
 
+**Pengaturan** menyesuaikan dashboard dengan cara kerja pemiliknya, tanpa mengubah kode:
+- Alur kerja: ruang kerja (nama, ikon, awalan tiket, agent, label) dan langkah alurnya. Jenis langkah: dikerjakan agent, persetujuan pemilik, unggah berkas, atau tunggu sekian jam. Ada templat, serta ekspor/impor alur sebagai JSON untuk dibagikan.
+- Papan & tiket: nama, warna, dan tampil/sembunyi kolom; isian tiket (prioritas, tenggat, isian tambahan); pengingat dan arsip otomatis.
+- Umum & menu: nama dashboard, nama pemilik, zona waktu, warna, halaman pembuka, urutan dan tampil/sembunyi menu; unduh dan pulihkan cadangan pengaturan.
+
+Semua disimpan di `/var/lib/server-dash/pengaturan.json`. Kode hanya berisi contoh netral; pemasangan baru dimulai dengan ruang kerja contoh untuk OpenClaw, Hermes, dan Claude.
+
 **Terminal Claude** (opsional) membuka sesi Claude Code (tmux) di browser, di balik login kedua.
 Login kedua ini memakai akun, password, dan kode autentikator yang terpisah dari login dashboard.
 

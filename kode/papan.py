@@ -39,7 +39,8 @@ UPLOAD = os.path.join(PDIR, "upload")
 PSOCK = os.environ.get("SD_PAPAN_SOCK", "/run/server-dash-ctl/papan.sock")
 TG_CHAT = os.environ.get("SD_TG_CHAT", "")      # chat Telegram pemilik (untuk bot OpenClaw)
 URL = os.environ.get("SD_URL", "").rstrip("/")   # alamat dashboard untuk tautan di pesan
-OWNER = os.environ.get("SD_OWNER_NAME", "Aboe")
+OWNER = os.environ.get("SD_OWNER_NAME", "Pemilik")  # diganti pengaturan umum.pemilik saat dimuat
+SETELAN = os.environ.get("SD_SETELAN", "/var/lib/server-dash/pengaturan.json")
 FILE_MAX = 500 * 1024 * 1024
 TEXT_MAX = 20000
 TITLE_MAX = 200
@@ -49,25 +50,22 @@ DEBOUNCE = 20  # detik: beberapa perubahan berdekatan dikirim sebagai satu pesan
 ID_RE = re.compile(r"^[A-Z]-[0-9]{1,6}$")
 FNAME_RE = re.compile(r"[^A-Za-z0-9._ ()-]+")
 
-# Alur per ruang kerja: (nama langkah, pelaksana, jenis). Jenis 0 = dikerjakan agent,
-# 1 = menunggu persetujuan pemilik, 2 = menunggu pemilik mengunggah berkas.
-WS = {
-    "lembaga": {
-        "label": "4 Lembaga", "icon": "🏢", "system": "openclaw", "user": "openclaw", "agent": "bos",
-        "main": "Himura", "prefix": "L", "orgs": ["YHC", "YAMUSA", "YALIFA", "ELSSI", "UMUM"],
-        "team": "Ari, Ali, Cory, Edi",
-        "flow": [["Ide mingguan", "Cory", 0], ["Pilih ide", OWNER, 1], ["Paket produksi", "Cory", 0],
-                 ["Video + VO AI", "Edi", 0], ["Cek video", OWNER, 1],
-                 ["Diserahkan untuk diposting", "Himura", 0]],
+# Ruang kerja bawaan, dipakai sekali untuk mengisi pengaturan.json saat berkas itu belum ada.
+# Setelah itu ruang kerja dan alurnya diatur dari dashboard (menu Pengaturan).
+# Alur: [nama langkah, pelaksana, jenis, opsi]. Jenis 0 = dikerjakan agent, 1 = menunggu persetujuan
+# pemilik, 2 = menunggu pemilik mengunggah berkas, 3 = menunggu sekian jam lalu lanjut sendiri.
+# Opsi: {"kembali": nomor langkah (0-based) bila ditolak, "jam": lama menunggu untuk jenis 3}.
+# Pelaksana "@" = pemilik.
+DEFAULT_WS = {
+    "openclaw": {
+        "label": "Tim OpenClaw", "icon": "🤖", "system": "openclaw", "user": "openclaw", "agent": "main",
+        "main": "Agent OpenClaw", "prefix": "P", "orgs": ["UMUM"], "team": "",
+        "flow": [["Kerjakan tugas", "Agent OpenClaw", 0], ["Periksa hasil", "@", 1],
+                 ["Rapikan dan serahkan", "Agent OpenClaw", 0]],
     },
-    "coreshare": {
-        "label": "YouTube Coreshare", "icon": "📺", "system": "hermes", "user": "hermes", "agent": None,
-        "main": "Flash", "prefix": "C", "orgs": ["Coreshare"], "team": "Ari, Ali, Cory, Edi, Koko",
-        "flow": [["Riset topik viral (Senin)", "Ari", 0], ["Pilih topik", OWNER, 1],
-                 ["Copywriting, script, storyboard, naskah VO", "Cory", 0], ["Lengkapi data", "Ali", 0],
-                 ["OK naskah", OWNER, 1], ["Rekam VO (unggah)", OWNER, 2], ["Edit video", "Edi", 0],
-                 ["QC + lapor ke Flash", "Koko", 0], ["Setujui tayang", OWNER, 1],
-                 ["Unggah ke YouTube + pantau 7 hari", "Flash", 0]],
+    "hermes": {
+        "label": "Tim Hermes", "icon": "🪽", "system": "hermes", "user": "hermes", "agent": None,
+        "main": "Agent Hermes", "prefix": "H", "orgs": ["UMUM"], "team": "", "flow": [],
     },
     # Koordinator: Claude Code di user `claude`. Tanpa alur; boleh memberi tugas ke ruang kerja lain.
     # Pesan untuk Claude ditaruh di kotak masuknya (op `inbox`, perintah `papan kotak`), lalu pemilik
@@ -75,13 +73,418 @@ WS = {
     # pemilik yang memutuskan kapan menyuruh Claude memeriksanya.
     "claude": {
         "label": "Claude · Koordinator", "icon": "🧭", "system": "claude", "user": "claude", "agent": None,
-        "main": "Claude", "prefix": "K", "orgs": ["UMUM", "SERVER", "DASHBOARD"],
-        "team": "Himura, Flash, agent lain", "boss": True, "flow": [],
+        "main": "Claude", "prefix": "K", "orgs": ["UMUM"], "team": "", "boss": True, "flow": [],
     },
 }
+WS = {}
 RUNTIME = {"openclaw": "OpenClaw", "hermes": "Hermes", "claude": "Claude Code", "cli": "agent CLI"}
 INBOX_KEEP = 200
 STATUSES = ("antre", "kerja", "tunggu", "selesai", "batal")
+
+
+# ---------------------------------------------------------------- pengaturan (pengaturan.json)
+# Semua yang bisa disesuaikan pemilik dari dashboard: identitas & menu (umum), tampilan papan dan
+# isian tiket (papan), ruang kerja + alur (ruang), kabar (kabar). Kode hanya memuat bawaan netral.
+SYSTEM_USER = {"openclaw": "openclaw", "hermes": "hermes", "claude": "claude"}
+KINDS = (0, 1, 2, 3)
+COLS = ("antre", "kerja", "tunggu", "selesai", "batal")
+UMUM_DEFAULT = {"nama": "Dashboard Server", "pemilik": "", "tz": "Asia/Jakarta", "bahasa": "id",
+                "menu": [], "menu_mati": [], "aksen": "", "awal": "server"}
+PAPAN_DEFAULT = {
+    "kolom": {"antre": {"nama": "Antre", "warna": "", "sembunyi": False},
+              "kerja": {"nama": "Dikerjakan", "warna": "", "sembunyi": False},
+              "tunggu": {"nama": "Perlu Anda", "warna": "", "sembunyi": False},
+              "selesai": {"nama": "Selesai", "warna": "", "sembunyi": False},
+              "batal": {"nama": "Dibatalkan", "warna": "", "sembunyi": True}},
+    "isian": {"prioritas": False, "tenggat": False, "label_wajib": False, "tambahan": []},
+    "aturan": {"ingat_hari": 0, "arsip_hari": 0, "revisi": "sebelumnya"},
+}
+FIELD_TYPES = ("teks", "tautan", "angka", "tanggal")
+PRIOS = ("", "rendah", "biasa", "mendesak")
+MENU_IDS = ("server", "papan", "org", "ang", "agents", "rem", "sesi", "cron", "log", "skill", "pasang", "koneksi")
+TZS = ("Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", "Asia/Singapore", "Asia/Kuala_Lumpur", "UTC")
+HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+WSID_RE = re.compile(r"^[a-z][a-z0-9-]{1,19}$")
+CFG = {}
+SETELAN_CHANGED = None  # diisi agentd: dipanggil setelah pengaturan dimuat atau diubah
+
+
+def _cfg_ws(w):
+    """Ruang kerja (bentuk WS) → bentuk pengaturan."""
+    flow = []
+    for s in w["flow"]:
+        o = s[3] if len(s) > 3 else {}
+        flow.append({"nama": s[0], "oleh": "@" if s[1] == OWNER else s[1], "jenis": s[2],
+                     "kembali": o.get("kembali"), "jam": o.get("jam", 0)})
+    c = {k: w[k] for k in ("label", "icon", "system", "agent", "main", "prefix", "orgs", "team")}
+    c.update(flow=flow, boss=bool(w.get("boss")))
+    return c
+
+
+def _ws_cfg(c):
+    """Bentuk pengaturan → ruang kerja (bentuk WS) yang dipakai kode lain."""
+    w = {k: c[k] for k in ("label", "icon", "system", "agent", "main", "prefix", "orgs", "team")}
+    w["user"] = SYSTEM_USER[c["system"]]
+    w["flow"] = [[s["nama"], OWNER if s["oleh"] == "@" else s["oleh"], s["jenis"],
+                  {"kembali": s.get("kembali"), "jam": s.get("jam", 0)}] for s in c["flow"]]
+    if c.get("boss"):
+        w["boss"] = True
+    return w
+
+
+def _merge(base, over):
+    out = json.loads(json.dumps(base))
+    for k, v in (over or {}).items():
+        if isinstance(out.get(k), dict) and isinstance(v, dict):
+            out[k] = _merge(out[k], v)
+        elif k in out:
+            out[k] = v
+    return out
+
+
+def setelan_load():
+    """Muat pengaturan.json (atau isi dari bawaan bila belum ada), lalu terapkan ke WS dan OWNER."""
+    global OWNER
+    try:
+        with open(SETELAN) as f:
+            raw = json.load(f)
+        seeded = False
+    except FileNotFoundError:
+        raw = {"umum": {"pemilik": OWNER}, "ruang": {k: _cfg_ws(w) for k, w in DEFAULT_WS.items()}}
+        seeded = True
+    cfg = {"versi": 1, "umum": _merge(UMUM_DEFAULT, raw.get("umum")), "papan": _merge(PAPAN_DEFAULT, raw.get("papan")),
+           "ruang": raw.get("ruang") or {}, "kabar": raw.get("kabar") or {}}
+    cfg["umum"]["pemilik"] = cfg["umum"]["pemilik"] or "Pemilik"
+    CFG.clear()
+    CFG.update(cfg)
+    OWNER = cfg["umum"]["pemilik"]
+    keep = {k: w for k, w in WS.items() if w["system"] == "cli"}
+    WS.clear()
+    for k, c in cfg["ruang"].items():
+        try:
+            WS[k] = _ws_cfg(c)
+        except (KeyError, TypeError) as e:
+            print("pengaturan: ruang kerja %s dilewati: %r" % (k, e), flush=True)
+    for k, w in keep.items():
+        WS.setdefault(k, w)
+    if seeded:
+        setelan_save()
+        print("pengaturan: %s dibuat dari bawaan" % SETELAN, flush=True)
+    if SETELAN_CHANGED:
+        SETELAN_CHANGED(CFG)
+
+
+def setelan_save():
+    tmp = SETELAN + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(CFG, f, ensure_ascii=False, indent=1)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, SETELAN)
+
+
+def _str(v, field, limit, empty=False):
+    v = text(v, limit, field)
+    if not v and not empty:
+        raise Err("%s wajib diisi" % field)
+    return v
+
+
+def _int(v, field, lo, hi):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+        raise Err("%s harus angka %d sampai %d" % (field, lo, hi))
+    return int(v)
+
+
+def v_umum(u):
+    if not isinstance(u, dict):
+        raise Err("permintaan tidak sah")
+    out = {"nama": _str(u.get("nama"), "nama dashboard", 40), "pemilik": _str(u.get("pemilik"), "nama pemilik", 40),
+           "tz": u.get("tz"), "bahasa": u.get("bahasa"), "aksen": u.get("aksen") or "", "awal": u.get("awal")}
+    if out["tz"] not in TZS:
+        raise Err("zona waktu tidak dikenal")
+    if out["bahasa"] not in ("id", "en"):
+        raise Err("bahasa harus id atau en")
+    if out["aksen"] and not HEX_RE.match(out["aksen"]):
+        raise Err("warna aksen harus kode #RRGGBB")
+    if out["awal"] not in MENU_IDS:
+        raise Err("halaman pembuka tidak dikenal")
+    menu, mati = u.get("menu") or [], u.get("menu_mati") or []
+    if not isinstance(menu, list) or sorted(menu) != sorted(MENU_IDS) or not isinstance(mati, list) \
+            or any(m not in MENU_IDS for m in mati):
+        raise Err("susunan menu tidak sah")
+    if out["awal"] in mati:
+        raise Err("halaman pembuka tidak boleh menu yang dimatikan")
+    out.update(menu=menu, menu_mati=sorted(set(mati)))
+    return out
+
+
+def v_papan(p):
+    if not isinstance(p, dict):
+        raise Err("permintaan tidak sah")
+    kol, isi, atr = p.get("kolom"), p.get("isian"), p.get("aturan")
+    if not isinstance(kol, dict) or not isinstance(isi, dict) or not isinstance(atr, dict):
+        raise Err("permintaan tidak sah")
+    out = {"kolom": {}, "isian": {}, "aturan": {}}
+    for c in COLS:
+        k = kol.get(c) or {}
+        w = k.get("warna") or ""
+        if w and not HEX_RE.match(w):
+            raise Err("warna kolom harus kode #RRGGBB")
+        out["kolom"][c] = {"nama": _str(k.get("nama"), "nama kolom", 24), "warna": w, "sembunyi": bool(k.get("sembunyi"))}
+    if out["kolom"]["tunggu"]["sembunyi"]:
+        raise Err("kolom yang menunggu Anda tidak boleh disembunyikan")
+    for f in ("prioritas", "tenggat", "label_wajib"):
+        out["isian"][f] = bool(isi.get(f))
+    tb = isi.get("tambahan") or []
+    if not isinstance(tb, list) or len(tb) > 8:
+        raise Err("isian tambahan paling banyak 8")
+    seen = set()
+    out["isian"]["tambahan"] = []
+    for f in tb:
+        if not isinstance(f, dict) or f.get("jenis") not in FIELD_TYPES:
+            raise Err("isian tambahan tidak sah")
+        n = _str(f.get("nama"), "nama isian", 30)
+        if n.lower() in seen:
+            raise Err("nama isian %s dipakai dua kali" % n)
+        seen.add(n.lower())
+        out["isian"]["tambahan"].append({"nama": n, "jenis": f["jenis"]})
+    out["aturan"] = {"ingat_hari": _int(atr.get("ingat_hari", 0), "pengingat", 0, 30),
+                     "arsip_hari": _int(atr.get("arsip_hari", 0), "arsip otomatis", 0, 365),
+                     "revisi": atr.get("revisi")}
+    if out["aturan"]["revisi"] not in ("sebelumnya", "pertama"):
+        raise Err("aturan revisi tidak dikenal")
+    return out
+
+
+def tickets_of(ws):
+    return [t for t in load()["tickets"] if t["ws"] == ws]
+
+
+def v_ruang(wsid, c, agents):
+    """Periksa satu ruang kerja dari dashboard. agents = {"openclaw": [id...], "hermes": bool, "claude": bool}."""
+    if not isinstance(c, dict):
+        raise Err("permintaan tidak sah")
+    old = CFG["ruang"].get(wsid)
+    sysn = c.get("system")
+    if sysn not in SYSTEM_USER:
+        raise Err("runtime harus OpenClaw, Hermes, atau Claude Code")
+    if sysn == "openclaw" and c.get("agent") not in agents.get("openclaw", []):
+        raise Err("agent OpenClaw tidak ditemukan")
+    if sysn in ("hermes", "claude") and not agents.get(sysn):
+        raise Err("%s belum terpasang" % RUNTIME[sysn])
+    for k, o in CFG["ruang"].items():
+        if k != wsid and o["system"] == sysn:
+            raise Err("%s sudah dipakai ruang kerja %s. Untuk sekarang satu runtime hanya bisa punya satu ruang "
+                      "kerja, karena papan mengenali agent dari user Linux-nya." % (RUNTIME[sysn], o["label"]))
+    pre = str(c.get("prefix") or "").upper()
+    if not re.match(r"^[A-Z]$", pre):
+        raise Err("awalan tiket harus satu huruf")
+    for k, w in WS.items():
+        if k != wsid and w["prefix"] == pre:
+            raise Err("awalan %s sudah dipakai %s" % (pre, w["label"]))
+    if old and old["prefix"] != pre and tickets_of(wsid):
+        raise Err("awalan tidak bisa diganti karena ruang kerja ini sudah punya tiket (%s-…)" % old["prefix"])
+    orgs = c.get("orgs")
+    if not isinstance(orgs, list) or not 1 <= len(orgs) <= 20:
+        raise Err("isi 1 sampai 20 label tiket")
+    orgs = [_str(o, "label", 24) for o in orgs]
+    if len({o.lower() for o in orgs}) != len(orgs):
+        raise Err("ada label yang sama")
+    flow = c.get("flow")
+    if not isinstance(flow, list) or len(flow) > 20:
+        raise Err("alur paling banyak 20 langkah")
+    nf = []
+    for i, s in enumerate(flow):
+        if not isinstance(s, dict) or s.get("jenis") not in KINDS:
+            raise Err("langkah %d tidak sah" % (i + 1))
+        st = {"nama": _str(s.get("nama"), "nama langkah %d" % (i + 1), 80),
+              "oleh": _str(s.get("oleh"), "pelaksana langkah %d" % (i + 1), 40), "jenis": s["jenis"],
+              "kembali": None, "jam": 0}
+        if s["jenis"] in (1, 2) and st["oleh"] != "@":
+            raise Err("langkah %d (persetujuan/unggah) harus dilakukan pemilik" % (i + 1))
+        if s["jenis"] in (0, 3) and st["oleh"] == "@":
+            raise Err("langkah %d dikerjakan agent; pilih pelaksananya" % (i + 1))
+        if s.get("kembali") is not None:
+            st["kembali"] = _int(s["kembali"], "langkah kembali", 0, max(i - 1, 0))
+        if s["jenis"] == 3:
+            st["jam"] = _int(s.get("jam"), "lama menunggu (jam)", 1, 24 * 30)
+        nf.append(st)
+    return {"label": _str(c.get("label"), "nama ruang kerja", 40), "icon": text(c.get("icon"), 8, "ikon") or "📁",
+            "system": sysn, "agent": c.get("agent") if sysn == "openclaw" else None,
+            "main": _str(c.get("main"), "nama agent", 30), "prefix": pre, "orgs": orgs,
+            "team": text(c.get("team"), 200, "tim"), "flow": nf, "boss": sysn == "claude"}
+
+
+def setelan_public():
+    count = {}
+    for t in load()["tickets"]:
+        count[t["ws"]] = count.get(t["ws"], 0) + 1
+    return {"umum": CFG["umum"], "papan": CFG["papan"], "kabar": CFG.get("kabar") or {},
+            "ruang": [dict(c, id=k, tiket=count.get(k, 0),
+                           aktif=sum(1 for t in tickets_of(k) if t["status"] not in ("selesai", "batal")))
+                      for k, c in CFG["ruang"].items()],
+            "cli": [{"id": k, "label": w["label"], "prefix": w["prefix"]} for k, w in WS.items() if w["system"] == "cli"],
+            "menu_ids": list(MENU_IDS), "tzs": list(TZS)}
+
+
+def _apply_and_save():
+    setelan_save()
+    setelan_load()
+
+
+def op_setelan(req):
+    ag = AGENTS_FOR_WS() if AGENTS_FOR_WS else {}
+    with lock:
+        return dict(setelan_public(), runtime=ag)
+
+
+def op_setelan_umum(req):
+    u = v_umum(req)
+    with lock:
+        old = CFG["umum"]["pemilik"]
+        CFG["umum"] = u
+        _apply_and_save()
+        if old != u["pemilik"]:
+            # langkah persetujuan yang sedang menunggu ikut memakai nama baru
+            for t in load()["tickets"]:
+                if t["who"] == old:
+                    t["who"] = u["pemilik"]
+            save()
+        return setelan_public()
+
+
+def op_setelan_papan(req):
+    p = v_papan(req)
+    with lock:
+        CFG["papan"] = p
+        _apply_and_save()
+        return setelan_public()
+
+
+AGENTS_FOR_WS = None  # diisi agentd: {"openclaw": [id...], "hermes": bool, "claude": bool}
+
+
+def op_ruang_set(req):
+    wsid = req.get("id")
+    new = bool(req.get("baru"))
+    agents = AGENTS_FOR_WS() if AGENTS_FOR_WS else {}
+    with lock:
+        if new:
+            if not isinstance(wsid, str) or not WSID_RE.match(wsid):
+                raise Err("kode ruang kerja: huruf kecil/angka/strip, 2 sampai 20 karakter, diawali huruf")
+            if wsid in WS:
+                raise Err("kode ruang kerja %s sudah dipakai" % wsid)
+        elif wsid not in CFG["ruang"]:
+            raise Err("ruang kerja tidak dikenal")
+        c = v_ruang(wsid, req.get("ruang"), agents)
+        old = CFG["ruang"].get(wsid)
+        if old and old["system"] != c["system"] and any(t["status"] not in ("selesai", "batal") for t in tickets_of(wsid)):
+            raise Err("runtime tidak bisa diganti selagi masih ada tiket berjalan")
+        CFG["ruang"][wsid] = c
+        _apply_and_save()
+        # tiket alur yang langkahnya sudah tidak ada: pindah ke langkah terakhir dan dicatat
+        moved = []
+        for t in tickets_of(wsid):
+            if t["kind"] == "alur" and t["status"] not in ("selesai", "batal"):
+                n = len(WS[wsid]["flow"])
+                if n == 0:
+                    t["kind"] = "tugas"
+                    log(t, OWNER, "Alur ruang kerja dihapus; tiket ini jadi tugas biasa")
+                    moved.append(t["id"])
+                elif t["step"] >= n:
+                    t["step"] = n - 1
+                    enter_step(t, OWNER)
+                    moved.append(t["id"])
+        save()
+        log_line = "Alur %s diubah %s" % (c["label"], OWNER)
+        print("pengaturan: %s%s" % (log_line, " (tiket dipindah: %s)" % ", ".join(moved) if moved else ""), flush=True)
+    if not new:
+        queue("agent", wsid, "• Pengaturan ruang kerja %s diubah %s. Alur sekarang: %s" %
+              (c["label"], OWNER, " → ".join(s[0] for s in WS[wsid]["flow"]) or "tanpa alur"))
+    return dict(setelan_public(), pindah=moved)
+
+
+def op_ruang_hapus(req):
+    wsid = req.get("id")
+    with lock:
+        if wsid not in CFG["ruang"]:
+            raise Err("ruang kerja tidak dikenal")
+        if CFG["ruang"][wsid].get("boss"):
+            raise Err("ruang kerja koordinator tidak bisa dihapus")
+        if tickets_of(wsid):
+            raise Err("ruang kerja ini masih punya %d tiket; hanya ruang kerja tanpa tiket yang bisa dihapus" %
+                      len(tickets_of(wsid)))
+        del CFG["ruang"][wsid]
+        _apply_and_save()
+        return setelan_public()
+
+
+def op_setelan_pulihkan(req):
+    """Pulihkan dari berkas cadangan (umum, papan, ruang). Ruang kerja yang punya tiket tidak boleh hilang."""
+    agents = AGENTS_FOR_WS() if AGENTS_FOR_WS else {}
+    data = req.get("data")
+    if not isinstance(data, dict):
+        raise Err("berkas cadangan tidak sah")
+    with lock:
+        u = v_umum(_merge(UMUM_DEFAULT, data.get("umum")))
+        p = v_papan(_merge(PAPAN_DEFAULT, data.get("papan")))
+        rg = data.get("ruang") if isinstance(data.get("ruang"), dict) else CFG["ruang"]
+        keep_cfg = CFG["ruang"]
+        CFG["ruang"] = {}
+        try:
+            nr = {}
+            for k, c in rg.items():
+                if not isinstance(k, str) or not WSID_RE.match(k):
+                    raise Err("kode ruang kerja %r tidak sah" % k)
+                CFG["ruang"] = nr
+                nr[k] = v_ruang(k, c, agents)
+        finally:
+            CFG["ruang"] = keep_cfg
+        lost = [k for k in CFG["ruang"] if k not in nr and tickets_of(k)]
+        if lost:
+            raise Err("cadangan tidak memuat ruang kerja yang punya tiket: %s" % ", ".join(lost))
+        CFG.update(umum=u, papan=p, ruang=nr)
+        _apply_and_save()
+        return setelan_public()
+
+
+def setelan_tick():
+    """Tiap menit: langkah tunggu yang sudah lewat, pengingat, dan arsip otomatis."""
+    now = time.time()
+    atr = CFG["papan"]["aturan"]
+    changed = False
+    with lock:
+        for t in load()["tickets"]:
+            if t["archived"] or t["ws"] not in WS:
+                continue
+            s = step_info(t)
+            if s and s[2] == 3 and t["status"] == "kerja" and now >= t.get("wait_until", 0):
+                log(t, "Papan", "Waktu tunggu \"%s\" selesai" % s[0], "ok")
+                advance(t, "Papan")
+                if t["status"] == "kerja":
+                    tell_agent(t, "Waktu tunggu selesai. Langkah sekarang: %s (%s)" % (step_info(t)[0], step_info(t)[1])
+                               if step_info(t) else "Waktu tunggu selesai")
+                changed = True
+            if atr["ingat_hari"] and t["status"] == "tunggu":
+                due = max(t["step_since"], t.get("reminded", 0)) + atr["ingat_hari"] * 86400
+                if now >= due:
+                    t["reminded"] = now
+                    need_owner(t)
+                    changed = True
+            if atr["arsip_hari"] and t["status"] in ("selesai", "batal") and now - t["updated"] >= atr["arsip_hari"] * 86400:
+                t["archived"] = True
+                changed = True
+        if changed:
+            save()
+
+
+def tick_loop():
+    while True:
+        time.sleep(60)
+        try:
+            setelan_tick()
+        except Exception as e:
+            print("papan: galat pemeriksaan berkala: %r" % (e,), flush=True)
 
 lock = threading.Lock()
 board = {"data": None}
@@ -165,13 +568,19 @@ def enter_step(t, by):
     s = step_info(t)
     t["step_since"] = time.time()
     t["who"] = s[1]
-    if s[2]:
+    t.pop("wait_until", None)
+    if s[2] in (1, 2):
         t["status"] = "tunggu"
         t["question"] = s[0] if s[2] == 1 else "Unggah berkas untuk langkah \"%s\", lalu tekan Lanjut." % s[0]
         need_owner(t)
     else:
         t["status"] = "kerja"
         t["question"] = ""
+    if s[2] == 3:
+        jam = (s[3] if len(s) > 3 else {}).get("jam") or 1
+        t["wait_until"] = t["step_since"] + jam * 3600
+        log(t, by, "Masuk langkah %d: %s (menunggu %d jam, lalu lanjut sendiri)" % (t["step"] + 1, s[0], jam), "step")
+        return
     log(t, by, "Masuk langkah %d: %s (%s)" % (t["step"] + 1, s[0], s[1]), "step")
 
 
@@ -202,14 +611,16 @@ def new_ticket(ws, title, org, body, by, kind="tugas", step=0, who=None):
 
 
 def check_org(ws, org):
-    org = text(org, 40, "lembaga")
+    org = text(org, 40, "label")
     orgs = WS[ws]["orgs"]
     if not org:
-        return orgs[0] if len(orgs) == 1 else "UMUM"
+        if len(orgs) > 1 and CFG.get("papan", PAPAN_DEFAULT)["isian"]["label_wajib"]:
+            raise Err("pilih label: %s" % ", ".join(orgs))
+        return orgs[0] if len(orgs) == 1 or "UMUM" not in orgs else "UMUM"
     for o in orgs:
         if o.lower() == org.lower():
             return o
-    raise Err("lembaga harus salah satu dari: %s" % ", ".join(orgs))
+    raise Err("label harus salah satu dari: %s" % ", ".join(orgs))
 
 
 def decide(t, decision, reason, by):
@@ -234,9 +645,15 @@ def decide(t, decision, reason, by):
         log(t, by, "Minta revisi: " + reason, "no")
         if s:
             flow = WS[t["ws"]]["flow"]
-            back = t["step"] - 1
-            while back > 0 and flow[back][2]:
-                back -= 1
+            opt = s[3] if len(s) > 3 else {}
+            if isinstance(opt.get("kembali"), int) and 0 <= opt["kembali"] < t["step"]:
+                back = opt["kembali"]
+            elif CFG.get("papan", PAPAN_DEFAULT)["aturan"]["revisi"] == "pertama":
+                back = 0
+            else:
+                back = t["step"] - 1
+                while back > 0 and flow[back][2]:
+                    back -= 1
             t["step"] = max(back, 0)
             enter_step(t, by)
             return "REVISI → kembali ke langkah %s (%s). Alasan: %s" % (flow[t["step"]][0], flow[t["step"]][1], reason)
@@ -467,6 +884,8 @@ def public(t, full=False):
     d = {k: t[k] for k in ("id", "ws", "title", "org", "kind", "step", "status", "who", "question",
                            "created", "updated", "archived")}
     d["origin"] = t.get("origin") or ""
+    d["prio"], d["due"], d["extra"] = t.get("prio") or "", t.get("due") or "", t.get("extra") or {}
+    d["wait_until"] = t.get("wait_until") or 0
     d["files"] = t["files"]
     if full:
         d["body"] = t["body"]
@@ -474,6 +893,43 @@ def public(t, full=False):
     else:
         d["body"] = t["body"][:300]
     return d
+
+
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def set_fields(t, req):
+    """Isian tiket yang bisa diatur di pengaturan: prioritas, tenggat, isian tambahan."""
+    isi = CFG.get("papan", PAPAN_DEFAULT)["isian"]
+    if isi["prioritas"] and req.get("prio") is not None:
+        if req["prio"] not in PRIOS:
+            raise Err("prioritas harus rendah, biasa, atau mendesak")
+        t["prio"] = req["prio"]
+    if isi["tenggat"] and req.get("due") is not None:
+        if req["due"] and not (isinstance(req["due"], str) and DATE_RE.match(req["due"])):
+            raise Err("tenggat harus tanggal TTTT-BB-HH")
+        t["due"] = req["due"] or ""
+    ex = req.get("extra")
+    if ex is not None:
+        if not isinstance(ex, dict):
+            raise Err("isian tambahan tidak sah")
+        names = {f["nama"]: f["jenis"] for f in isi["tambahan"]}
+        cur = dict(t.get("extra") or {})
+        for k, v in ex.items():
+            if k not in names:
+                raise Err("isian %s tidak dikenal" % k)
+            v = text(v, 500, k)
+            if v and names[k] == "angka" and not re.match(r"^-?[0-9]+([.,][0-9]+)?$", v):
+                raise Err("%s harus angka" % k)
+            if v and names[k] == "tanggal" and not DATE_RE.match(v):
+                raise Err("%s harus tanggal TTTT-BB-HH" % k)
+            if v and names[k] == "tautan" and not re.match(r"^https?://", v):
+                raise Err("%s harus tautan http(s)" % k)
+            if v:
+                cur[k] = v
+            else:
+                cur.pop(k, None)
+        t["extra"] = cur
 
 
 def ws_public():
@@ -496,7 +952,7 @@ def op_papan(req):
         week = time.time() - 14 * 86400
         ts = [public(t) for t in d["tickets"] if not t["archived"]
               and (t["status"] not in ("selesai", "batal") or t["updated"] >= week)]
-    return {"workspaces": ws_public(), "tickets": ts, "owner": OWNER}
+    return {"workspaces": ws_public(), "tickets": ts, "owner": OWNER, "papan": CFG.get("papan", PAPAN_DEFAULT)}
 
 
 def op_papan_get(req):
@@ -511,6 +967,7 @@ def op_papan_new(req):
         raise Err("judul wajib diisi")
     with lock:
         t = new_ticket(ws, title, check_org(ws, req.get("org")), text(req.get("body")), OWNER)
+        set_fields(t, req)
         t["status"] = "kerja"
         save()
         tell_agent(t, "TUGAS BARU dari %s. Isi: %s" % (OWNER, t["body"][:1500] or "(lihat judul)"))
@@ -535,6 +992,15 @@ def op_papan_note(req):
         log(t, OWNER, msg, "note")
         save()
         tell_agent(t, "CATATAN dari %s: %s" % (OWNER, msg))
+        return {"ticket": public(t, True)}
+
+
+def op_papan_fields(req):
+    with lock:
+        t = find(req.get("id"))
+        set_fields(t, req)
+        log(t, OWNER, "Isian tiket diubah")
+        save()
         return {"ticket": public(t, True)}
 
 
@@ -578,8 +1044,8 @@ def op_papan_upload(req):
 
 DASH_OPS = {"papan": op_papan, "papan_get": op_papan_get, "papan_new": op_papan_new,
             "papan_decide": op_papan_decide, "papan_note": op_papan_note,
-            "papan_archive": op_papan_archive, "papan_upload": op_papan_upload}
-DASH_READ = {"papan", "papan_get", "struktur"}
+            "papan_archive": op_papan_archive, "papan_upload": op_papan_upload, "papan_fields": op_papan_fields}
+DASH_READ = {"papan", "papan_get", "struktur", "setelan"}
 
 
 # ---------------------------------------------------------------- struktur organisasi
@@ -852,6 +1318,7 @@ def a_create(ws, req):
         kind = "alur"
     who = text(req.get("who"), 40, "pelaksana") or None
     t = new_ticket(ws, title, check_org(ws, req.get("org")), text(req.get("body")), by_of(ws, req), kind, step, who)
+    set_fields(t, req)
     if kind == "tugas":
         t["status"] = "kerja" if req.get("start", True) else "antre"
     if req.get("_by"):
@@ -919,6 +1386,8 @@ def a_next(ws, req):
     if t["status"] in ("selesai", "batal"):
         raise Err("tiket sudah ditutup")
     s = step_info(t)
+    if s[2] == 3:
+        raise Err("langkah \"%s\" adalah waktu tunggu dan akan lanjut sendiri" % s[0])
     if s[2]:
         raise Err("langkah \"%s\" menunggu %s; agent tidak bisa melewatinya" % (s[0], OWNER))
     note = text(req.get("text"), 4000, "ringkasan")
@@ -1002,7 +1471,7 @@ class AgentHandler(socketserver.StreamRequestHandler):
                 req.pop(k, None)
             target = req.get("ws") or ws
             if not req.get("ws") and isinstance(req.get("id"), str):
-                # nomor tiket menentukan ruang kerjanya (L-3 → lembaga)
+                # nomor tiket menentukan ruang kerjanya (mis. L-3 → ruang kerja berawalan L)
                 for k, w in WS.items():
                     if req["id"].startswith(w["prefix"] + "-"):
                         target = k
@@ -1054,4 +1523,9 @@ def start(invalidate=None):
     srv = AgentServer(PSOCK, AgentHandler)
     os.chmod(PSOCK, 0o666)  # siapa pun boleh tersambung; yang dilayani hanya user agent (SO_PEERCRED)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=tick_loop, daemon=True).start()
     print("papan: soket agent siap", flush=True)
+
+
+DASH_OPS.update({"setelan": op_setelan, "setelan_umum": op_setelan_umum, "setelan_papan": op_setelan_papan,
+                 "ruang_set": op_ruang_set, "ruang_hapus": op_ruang_hapus, "setelan_pulihkan": op_setelan_pulihkan})

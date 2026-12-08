@@ -160,6 +160,16 @@ def main():
         print(line(t, flow))
         if t["kind"] == "alur":
             print("Alur: " + " → ".join(("[%s]" if i == t["step"] else "%s") % s[0] for i, s in enumerate(flow)))
+        if t.get("wait_until"):
+            print("Langkah tunggu: lanjut sendiri %s" % time.strftime("%d-%m %H:%M", time.localtime(t["wait_until"])))
+        fx = []
+        if t.get("prio"):
+            fx.append("prioritas " + t["prio"])
+        if t.get("due"):
+            fx.append("tenggat " + t["due"])
+        fx += ["%s: %s" % kv for kv in sorted((t.get("extra") or {}).items())]
+        if fx:
+            print("Isian: " + " · ".join(fx))
         if t["question"]:
             print("Menunggu pemilik: " + t["question"])
         print("\n" + (t["body"] or "(isi kosong)"))

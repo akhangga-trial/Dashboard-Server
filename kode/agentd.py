@@ -43,7 +43,7 @@ SYSTEMS = {
 # sejenisnya) sengaja tidak termasuk: agent sendiri sering menulisnya.
 OC_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "HEARTBEAT.md"]
 HERMES_FILES = ["SOUL.md"]
-HERMES_DEFAULT_NAME = "Flash"
+HERMES_DEFAULT_NAME = "Hermes"  # diganti nama agent utama ruang kerja Hermes di Pengaturan
 
 M_START = "<!-- KARTU-PERAN:MULAI (dikelola dashboard; ubah lewat dashboard) -->"
 M_START_PREFIX = "<!-- KARTU-PERAN:MULAI"
@@ -1409,7 +1409,7 @@ def op_sub_restore(req):
 # Sub-agent Flash bukan profil Hermes, tetapi anggota tim di pengaturan Hermes
 # (delegation.backend: team, plugin ~/.hermes/plugins/delegation-team). Tiap anggota
 # punya model sendiri di delegation.backends.team.members.<id> dan satu skill
-# skills/creative/team-<id>[-peran]/SKILL.md yang ditempel Flash ke tugasnya. Daftar
+# skills/creative/team-<id>[-peran]/SKILL.md yang ditempel agent Hermes ke tugasnya. Daftar
 # anggota juga ditulis di bagian "## Roster" skill coreshare-team.
 HM_HOME = os.environ.get("SD_HERMES_HOME", "/home/hermes/.hermes")  # lain dari bawaan hanya untuk uji
 HM_ENV = "" if HM_HOME == "/home/hermes/.hermes" else "HERMES_HOME=%s " % shlex.quote(HM_HOME)
@@ -1577,7 +1577,7 @@ def op_team_save(req):
     with wlock:
         backend, _, members = team_conf()
         if backend != "team":
-            raise Err("Flash tidak memakai tim sub-agent (delegation.backend bukan team)")
+            raise Err("Agent Hermes tidak memakai tim sub-agent (delegation.backend bukan team)")
         old = members.get(mid)
         if create and old is not None:
             raise Err("sudah ada anggota bernama %s" % mid)
@@ -1615,7 +1615,7 @@ def op_team_save(req):
             name = mid.capitalize()
             body = instr.replace("\r\n", "\n").strip()
             text = ("---\nname: %s\ndescription: %s\n---\n# %s: %s\nKamu adalah %s, %s di tim core share.\n\n%s\n"
-                    % (skill, json.dumps("Use when Flash dispatches %s (%s)." % (name, desc), ensure_ascii=False),
+                    % (skill, json.dumps("Use when the main Hermes agent dispatches %s (%s)." % (name, desc), ensure_ascii=False),
                        name, desc, name, desc, body or "(Instruksi belum diisi; isi lewat dashboard.)"))
             try:
                 hm_ok(hm_cli("mkdir -m 775 %s" % shlex.quote(os.path.join(TEAM_SKILLS, skill)), timeout=20),
@@ -1710,7 +1710,7 @@ def op_team_restore(req):
     with wlock:
         backend, _, members = team_conf()
         if backend != "team":
-            raise Err("Flash tidak memakai tim sub-agent (delegation.backend bukan team)")
+            raise Err("Agent Hermes tidak memakai tim sub-agent (delegation.backend bukan team)")
         if mid in members:
             raise Err("sudah ada anggota bernama %s" % mid)
         if skill and os.path.exists(os.path.join(TEAM_SKILLS, skill)):
@@ -2825,7 +2825,7 @@ def op_install_start(req):
                 raise Err("plugin ini belum terpasang")
             used = [k for k in ("model.provider", "delegation.provider") if hermes_get(k) == pid]
             if used:
-                raise Err("Flash masih memakai model dari plugin ini; ganti dulu model Flash (dan sub-agentnya) di tab Agent")
+                raise Err("Agent Hermes masih memakai model dari plugin ini; ganti dulu model agent Hermes (dan sub-agentnya) di tab Agent")
         job_req = {"kind": "plugin", "plugin": pid, "action": action,
                    "label": ("Pasang " if action == "install" else "Copot ") + pl["name"]}
         gstate["dirty"] = True
@@ -2935,7 +2935,7 @@ HM_OPTIONAL_MCPS = HM_HOME + "/hermes-agent/optional-mcps"
 # Penyedia model. hm/oc: cara login per sistem -> id penyedia di sistem itu.
 PROVIDERS = [
     {"id": "claude", "name": "Claude", "icon": "claude",
-     "desc": "Model Claude (Opus, Sonnet, Haiku, Fable). Dipakai Flash dan agent OpenClaw.",
+     "desc": "Model Claude (Opus, Sonnet, Haiku, Fable). Dipakai agent Hermes dan OpenClaw.",
      "hm": {"oauth": "anthropic", "api": "anthropic"}, "oc": {"api": "anthropic"},
      "oauth_label": "Langganan Claude (Pro/Max)", "api_label": "API key Anthropic (console.anthropic.com)",
      "oc_oauth_note": "Di OpenClaw, Claude langganan memakai login Claude CLI yang sudah ada di server; dari sini hanya API key."},
@@ -2944,7 +2944,7 @@ PROVIDERS = [
      "hm": {"oauth": "openai-codex", "api": "openai-api"}, "oc": {"oauth": ("openai", "device-code"), "api": "openai"},
      "oauth_label": "Langganan ChatGPT (Plus/Pro)", "api_label": "API key OpenAI (platform.openai.com)"},
     {"id": "nous", "name": "Nous Portal", "icon": "nous",
-     "desc": "Portal bawaan Hermes: model Nous dan Tool Gateway. Model yang gratis ($0) untuk akun ini otomatis muncul di pilihan model Flash.",
+     "desc": "Portal bawaan Hermes: model Nous dan Tool Gateway. Model yang gratis ($0) untuk akun ini otomatis muncul di pilihan model agent Hermes.",
      "hm": {"oauth": "nous"}, "oc": {}, "oauth_label": "Akun Nous"},
     {"id": "gemini", "name": "Google Gemini", "icon": "gemini",
      "desc": "Model Gemini lewat API key Google AI Studio.",
@@ -2966,7 +2966,7 @@ PROVIDERS = [
      "oc_oauth_note": "LongCat hanya memakai API key (plugin resmi @openclaw/longcat-provider)."},
     {"id": "opencode", "name": "OpenCode Zen", "icon": "opencode",
      "desc": "Gateway model dari tim OpenCode (opencode.ai/zen): Claude, GPT, Gemini, Kimi, GLM, dll. bayar per pemakaian, "
-             "plus beberapa model gratis. Model gratis Zen otomatis muncul di pilihan model Flash setelah key disimpan. "
+             "plus beberapa model gratis. Model gratis Zen otomatis muncul di pilihan model agent Hermes setelah key disimpan. "
              "Catatan: selama masa gratis, data percakapan model gratis bisa dipakai penyedianya untuk melatih model.",
      "hm": {"api": OPENCODE_HM}, "oc": {"api": "opencode"},
      "api_label": "API key OpenCode Zen (opencode.ai/auth)",
@@ -2974,7 +2974,7 @@ PROVIDERS = [
      "oc_oauth_note": "OpenCode Zen hanya memakai API key (plugin resmi @openclaw/opencode-provider)."},
     {"id": "nvidia", "name": "NVIDIA NIM", "icon": "nvidia",
      "desc": "Model dari build.nvidia.com (Kimi, GLM, Mistral Large, Nemotron, dll.), gratis untuk anggota NVIDIA Developer "
-             "Program (sekitar 40 permintaan/menit, verifikasi nomor HP). Model chat NIM otomatis muncul di pilihan model Flash "
+             "Program (sekitar 40 permintaan/menit, verifikasi nomor HP). Model chat NIM otomatis muncul di pilihan model agent Hermes "
              "setelah key disimpan. Catatan: sebagian sumber menyebut ini kredit uji coba, bukan gratis selamanya.",
      "hm": {"api": NVIDIA_HM}, "oc": {"api": "nvidia"},
      "api_label": "API key NVIDIA (build.nvidia.com, menu API Keys; diawali nvapi-)",
@@ -2982,7 +2982,7 @@ PROVIDERS = [
      "oc_oauth_note": "NVIDIA NIM hanya memakai API key (plugin bawaan OpenClaw)."},
     {"id": "groq", "name": "Groq", "icon": "groq",
      "desc": "Inferensi sangat cepat. Free tier tanpa kartu (sekitar 30 permintaan/menit, 1.000/hari untuk sebagian model). "
-             "Setelah key disimpan, GPT-OSS 120B dan 20B muncul di pilihan model Flash.",
+             "Setelah key disimpan, GPT-OSS 120B dan 20B muncul di pilihan model agent Hermes.",
      "hm": {"api": "custom"}, "oc": {"api": "groq"},
      "hm_custom": {"name": "groq", "url": "https://api.groq.com/openai/v1"},
      "api_label": "API key Groq (console.groq.com/keys; diawali gsk_)",
@@ -2999,7 +2999,7 @@ HM_PROV_TILE = {"anthropic": "claude", "openai-codex": "openai", "openai-api": "
 # Peringatan yang wajib disetujui pemilik sebelum plugin OAuth Gemini dipasang.
 GEMINI_PLUGIN_WARN = [
     "Plugin ini TIDAK RESMI. Buatan komunitas (neerazz/hermes-antigravity-oauth), bukan dari Google dan bukan dari Nous.",
-    "Plugin ini memakai login akun Google di CLI Antigravity (agy) supaya Flash bisa memakai model Gemini dari langganan "
+    "Plugin ini memakai login akun Google di CLI Antigravity (agy) supaya agent Hermes bisa memakai model Gemini dari langganan "
     "akun itu. Ketentuan layanan (ToS) Google untuk Gemini dan Antigravity melarang login akun dipakai aplikasi pihak "
     "ketiga seperti Hermes. Jadi memakai plugin ini MELANGGAR ToS Google.",
     "Akibatnya akun Google bisa dibatasi atau diblokir kapan saja tanpa pemberitahuan, termasuk akses Gemini, "
@@ -5037,6 +5037,40 @@ def struct_sync():
 papan.STRUCT_CHANGED = struct_write
 
 
+def agents_for_ws():
+    """Runtime yang bisa diberi ruang kerja papan (untuk menu Pengaturan)."""
+    ags = get_agents()
+    out = {"openclaw": [a["id"] for a in ags if a["system"] == "openclaw"],
+           "hermes": any(a["system"] == "hermes" for a in ags), "claude": False}
+    try:
+        pwd.getpwnam(CLAUDE_USER)
+        out["claude"] = True
+    except KeyError:
+        pass
+    return out
+
+
+STARTED = {"v": False}
+
+
+def setelan_changed(cfg):
+    """Pengaturan dimuat atau diubah: zona waktu, nama pemilik di berkas aturan agent."""
+    global TZ, TZ_OFF, HERMES_DEFAULT_NAME
+    TZ = cfg["umum"]["tz"]
+    for c in cfg["ruang"].values():
+        if c.get("system") == "hermes" and c.get("main"):
+            HERMES_DEFAULT_NAME = c["main"]  # daftar agent ikut berganti saat tembolok 60 detik habis
+    off = datetime.datetime.now(ZoneInfo(TZ)).utcoffset() or datetime.timedelta(0)
+    m = int(off.total_seconds() // 60)
+    TZ_OFF = "%s%02d:%02d" % ("+" if m >= 0 else "-", abs(m) // 60, abs(m) % 60)
+    if STARTED["v"]:
+        threading.Thread(target=struct_sync, daemon=True).start()
+
+
+papan.AGENTS_FOR_WS = agents_for_ws
+papan.SETELAN_CHANGED = setelan_changed
+
+
 OPS.update(papan.DASH_OPS)
 OPS.update({"agent_rt": op_agent_rt, "agent_rt_restart": op_agent_rt_restart})
 OPS.update({"agent_cli": op_agent_cli, "agent_cli_login": op_agent_cli_login, "agent_cli_save": op_agent_cli_save,
@@ -5086,9 +5120,11 @@ def main():
     srv = Server(SOCK, Handler)
     os.chmod(SOCK, 0o660)
     os.makedirs(VERS, mode=0o700, exist_ok=True)
-    papan.start()
     with papan.lock:
+        papan.setelan_load()
         cli_ws_register()
+    papan.start()
+    STARTED["v"] = True
     # Panaskan data yang lambat dibuat supaya kunjungan pertama ke tab Agent tidak menunggu.
     def warm():
         for fn in (get_agents, oc_models, lambda: op_usage({}), lambda: op_work({}), lambda: op_conn({}),

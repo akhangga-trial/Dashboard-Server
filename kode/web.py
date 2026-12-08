@@ -682,6 +682,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply({"op": "papan_get", "id": q.get("id")})
             return
+        if path == "/api/setelan":
+            if self.need_ctl():
+                self.ctl_reply({"op": "setelan"})
+            return
         if path == "/api/struktur":
             if self.need_ctl():
                 self.ctl_reply({"op": "struktur"})
@@ -760,7 +764,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/agent-rt/restart": "agent_rt_restart",
                    "/api/agent-cli/login": "agent_cli_login", "/api/agent-cli/save": "agent_cli_save",
                    "/api/agent-cli/test": "agent_cli_test",
-                   "/api/struktur/set": "struktur_set",
+                   "/api/struktur/set": "struktur_set", "/api/papan/fields": "papan_fields",
+                   "/api/setelan/umum": "setelan_umum", "/api/setelan/papan": "setelan_papan",
+                   "/api/setelan/ruang": "ruang_set", "/api/setelan/ruang-hapus": "ruang_hapus",
+                   "/api/setelan/pulihkan": "setelan_pulihkan",
                    "/api/anggaran/set": "ang_set", "/api/anggaran/decide": "ang_decide",
                    "/api/anggaran/release": "ang_release", "/api/anggaran/settings": "ang_settings",
                    "/api/mcp/test": "mcp_test", "/api/mcp/toggle": "mcp_toggle", "/api/mcp/remove": "mcp_remove"}
