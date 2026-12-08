@@ -6,7 +6,8 @@
   papan lihat NOMOR                            isi, lampiran (path), dan riwayat tiket
   papan buat "JUDUL" [--lembaga X] [--langkah N] [--untuk NAMA] [--isi BERKAS|-] [--antre]
                                                tiket baru; --langkah N = tiket alur mulai di langkah N
-  papan ubah NOMOR [--judul ..] [--isi BERKAS|-] [--untuk NAMA] [--status antre|kerja]
+  papan ubah NOMOR [--judul ..] [--isi BERKAS|-] [--untuk NAMA] [--status antre|kerja|batal]
+                                               (batal hanya untuk pengelola dari ruang kerja lain)
   papan catat NOMOR "TEKS" [--oleh NAMA]       tambah catatan ke riwayat
   papan lampir NOMOR /path/berkas [...]        lampirkan hasil kerja (maks 500 MB per berkas)
   papan lanjut NOMOR ["RINGKASAN"]             langkahmu selesai, pindah ke langkah berikutnya
@@ -15,11 +16,13 @@
                                                catat keputusan pemilik yang ia kirim lewat Telegram
   papan selesai NOMOR ["RINGKASAN"]            tutup tiket
 
-Khusus koordinator (Claude):
-  papan ruang                                  daftar ruang kerja, agent utama, dan timnya
-  papan --ruang lembaga|coreshare|... PERINTAH  bertindak di ruang kerja agent lain
-                                               (daftar, lihat, buat, ubah, catat, lampir, putus)
-                                               nomor tiket L-/C- otomatis memilih ruang kerjanya
+Struktur organisasi (diatur pemilik di dashboard, menu Organisasi):
+  papan struktur                               posisimu: atasan, bawahan, dan siapa yang boleh kamu perintah
+  papan ruang                                  daftar ruang kerja, atasannya, dan hakmu di sana
+  papan --ruang NAMA PERINTAH                  bertindak di ruang kerja agent lain, sesuai hakmu:
+                                               memerintah = buat; mengelola = ubah, catat, lampir, putus,
+                                               batalkan (ubah --status batal); memantau = daftar, lihat.
+                                               Nomor tiket (L-3, C-5, ...) otomatis memilih ruang kerjanya.
   papan kotak [--intip]                        kabar baru untukmu (diambil lalu dikosongkan)
 """
 import json
@@ -122,10 +125,15 @@ def main():
         base = call
         call = lambda req: base(dict(req, ws=ws))
     cmd, rest = a[0], a[1:]
+    if cmd == "struktur":
+        print(call({"op": "struct"})["text"])
+        return
     if cmd == "ruang":
+        hak = {"cmd": "perintah", "mng": "kelola", "watch": "pantau", "sendiri": "milikmu"}
         for w in call({"op": "spaces"})["workspaces"]:
-            print("%-10s %-22s %s + %s · %s · alur %d langkah · lembaga: %s" % (
-                w["id"], w["label"], w["main"], w["team"], w["runtime"], w["steps"], ", ".join(w["orgs"])))
+            print("%-10s %-22s %s + %s · %s · atasan: %s · hakmu: %s · lembaga: %s" % (
+                w["id"], w["label"], w["main"], w["team"] or "-", w["runtime"], w.get("atasan", "-"),
+                ", ".join(hak.get(x, x) for x in w.get("hak", [])) or "tidak ada", ", ".join(w["orgs"])))
         return
     if cmd == "kotak":
         _, kw = opts(rest, (), ("--intip",))
@@ -177,7 +185,7 @@ def main():
     if cmd == "ubah":
         pos, kw = opts(rest, ("--judul", "--isi", "--untuk", "--status"))
         if len(pos) != 1:
-            die("pemakaian: papan ubah NOMOR [--judul ..] [--isi BERKAS|-] [--untuk NAMA] [--status antre|kerja]")
+            die("pemakaian: papan ubah NOMOR [--judul ..] [--isi BERKAS|-] [--untuk NAMA] [--status antre|kerja|batal]")
         call({"op": "update", "id": pos[0], "title": kw.get("--judul"), "body": body_of(kw.get("--isi")),
               "who": kw.get("--untuk"), "status": kw.get("--status")})
         print("tersimpan")

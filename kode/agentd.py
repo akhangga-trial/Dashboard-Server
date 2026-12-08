@@ -1039,10 +1039,29 @@ def oc_models():
     return swr(mstate, build_models, 3600)
 
 
+def oc_entry_fallbacks(aid):
+    """Model cadangan milik agent OpenClaw ini sendiri (agents.entries.<id>.model.fallbacks)."""
+    try:
+        c = json.loads(read_file("openclaw", OC_CONF) or "{}")
+        m = ((c.get("agents") or {}).get("entries") or {}).get(aid, {}).get("model")
+    except (ValueError, Err, AttributeError):
+        return []
+    fb = m.get("fallbacks") if isinstance(m, dict) else None
+    return [str(x) for x in fb if isinstance(x, str)] if isinstance(fb, list) else []
+
+
+OC_FB_LABEL = {"fb1": "Model cadangan 1 (dipakai bila model utama kena limit atau gagal)",
+               "fb2": "Model cadangan 2 (dipakai bila cadangan 1 juga gagal)"}
+
+
 def model_targets(a):
     if a["system"] == "openclaw":
-        ts = [{"target": "agent", "label": "Model agent ini", "current": a["model"],
-               "options": list(oc_models())}]
+        opts = list(oc_models())
+        fb = oc_entry_fallbacks(a["id"])
+        ts = [{"target": "agent", "label": "Model utama agent ini", "current": a["model"], "options": opts}]
+        for i, t in enumerate(("fb1", "fb2")):
+            ts.append({"target": t, "label": OC_FB_LABEL[t], "current": fb[i] if len(fb) > i else "",
+                       "options": [{"id": "", "name": "Tanpa cadangan"}] + opts})
     else:
         if a["id"] != "default":
             raise Err("model profil ini belum bisa diatur dari dashboard")
@@ -1080,7 +1099,7 @@ def hm_fallback_model():
 def op_model_set(req):
     a = find(req)
     model, target = req.get("model"), req.get("target")
-    if not isinstance(model, str) or not (MODEL_RE.match(model) or (target == "fallback" and model == "")):
+    if not isinstance(model, str) or not (MODEL_RE.match(model) or (target in ("fallback", "fb1", "fb2") and model == "")):
         raise Err("model tidak sah")
     cur = [t for t in model_targets(a) if t["target"] == target]
     if not cur or model not in [o["id"] for o in cur[0]["options"]]:
@@ -1095,7 +1114,21 @@ def op_model_set(req):
             if r.returncode == 0 and hm_fallback_model() != model:
                 raise Err("pengaturan Hermes tidak berubah seperti yang diminta")
         elif a["system"] == "openclaw":
-            patch = json.dumps({"agents": {"entries": {a["id"]: {"model": model}}}})
+            # Bentuk objek {primary, fallbacks} supaya cadangan milik agent ini ikut tersimpan
+            # (OpenClaw: agents.entries.<id>.model.fallbacks; [] = tanpa cadangan).
+            prim, fb = a["model"], oc_entry_fallbacks(a["id"])
+            if target == "agent":
+                prim = model
+            else:
+                if model and model == prim:
+                    raise Err("model cadangan harus berbeda dari model utama")
+                fb = (fb + ["", ""])[:2]
+                fb[0 if target == "fb1" else 1] = model
+            clean = []
+            for m in fb:
+                if m and m != prim and m not in clean:
+                    clean.append(m)
+            patch = json.dumps({"agents": {"entries": {a["id"]: {"model": {"primary": prim, "fallbacks": clean}}}}})
             r = oc_cli("openclaw config patch --stdin", patch.encode("utf-8"), 120)
         else:
             mkey, _, pkey = HERMES_KEYS[target]
@@ -4192,6 +4225,9 @@ def op_agent_cli_save(req):
         role = role.replace("\r\n", "\n").strip()
         write_file(a["user"], "/home/%s/kerja/PERAN.md" % a["user"], role + "\n")
         body = "# %s\n\n%s\n%s" % (a["main"], role, PAPAN_GUIDE % {"owner": papan.OWNER})
+        if aid in papan.WS:
+            with papan.lock:
+                body = apply_struct_block(body, papan.struct_text(aid))
         # Codex dan OpenCode membaca AGENTS.md, Gemini CLI membaca GEMINI.md
         for name in ("AGENTS.md", "GEMINI.md"):
             write_file(a["user"], "/home/%s/kerja/%s" % (a["user"], name), body)
@@ -4892,6 +4928,65 @@ def op_org(req):
     return cached(orgstate, build_org, 120, req)
 
 
+# ---------- Struktur organisasi di berkas aturan agent ----------
+S_START_PREFIX = "<!-- STRUKTUR:MULAI"
+S_START = "<!-- STRUKTUR:MULAI (dikelola dashboard; ubah lewat menu Organisasi) -->"
+S_END = "<!-- STRUKTUR:SELESAI -->"
+
+
+def apply_struct_block(text, body):
+    block = "\n".join([S_START, "## Posisi di organisasi", "", body, S_END])
+    i = text.find(S_START_PREFIX)
+    j = text.find(S_END, i) if i >= 0 else -1
+    if i >= 0 and j >= 0:
+        return text[:i] + block + text[j + len(S_END):]
+    return text.rstrip("\n") + "\n\n" + block + "\n"
+
+
+def struct_write(texts):
+    """Tulis bagian "Posisi di organisasi" ke berkas aturan agent (OpenClaw AGENTS.md agent utama,
+    Hermes SOUL.md, agent CLI AGENTS.md/GEMINI.md). Claude membacanya lewat `papan struktur`."""
+    agents = get_agents()
+    for ws, body in texts.items():
+        w = papan.WS.get(ws)
+        if not w:
+            continue
+        try:
+            if w["system"] in ("openclaw", "hermes"):
+                aid = w.get("agent") if w["system"] == "openclaw" else "default"
+                a = next((x for x in agents if x["system"] == w["system"] and x["id"] == aid), None)
+                if not a:
+                    continue
+                sy = SYSTEMS[a["system"]]
+                old = read_file(sy["user"], a["paths"][sy["card"]])
+                save(a, sy["card"], apply_struct_block(old, body), digest(old))
+            elif w["system"] == "cli":
+                for name in ("AGENTS.md", "GEMINI.md"):
+                    path = "/home/%s/kerja/%s" % (w["user"], name)
+                    old = read_file(w["user"], path)
+                    if old:
+                        write_file(w["user"], path, apply_struct_block(old, body))
+            else:
+                continue
+            with papan.lock:
+                papan.load().setdefault("struktur_tertulis", {})[ws] = digest(body)
+                papan.save()
+            print("struktur ditulis ke berkas aturan %s" % ws, flush=True)
+        except Exception as e:
+            print("struktur %s gagal ditulis: %r" % (ws, e), flush=True)
+
+
+def struct_sync():
+    """Saat agentd mulai: tulis struktur ke agent yang berkas aturannya belum memuat versi terbaru."""
+    with papan.lock:
+        done = dict(papan.load().get("struktur_tertulis", {}))
+        texts = {k: papan.struct_text(k) for k in papan.WS}
+    struct_write({k: v for k, v in texts.items() if done.get(k) != digest(v)})
+
+
+papan.STRUCT_CHANGED = struct_write
+
+
 OPS.update(papan.DASH_OPS)
 OPS.update({"agent_rt": op_agent_rt, "agent_rt_restart": op_agent_rt_restart})
 OPS.update({"agent_cli": op_agent_cli, "agent_cli_login": op_agent_cli_login, "agent_cli_save": op_agent_cli_save,
@@ -4955,6 +5050,7 @@ def main():
                 print("galat pemanasan:", repr(e), flush=True)
     threading.Thread(target=warm, daemon=True).start()
     threading.Thread(target=ang_loop, daemon=True).start()
+    threading.Thread(target=struct_sync, daemon=True).start()
     print("agentd siap", flush=True)
     srv.serve_forever()
 

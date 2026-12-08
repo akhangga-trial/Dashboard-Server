@@ -5,12 +5,11 @@
 Dipakai oleh agentd (root). Dua pintu masuk:
 - dashboard (soket kendali agentd): melihat papan, menyetujui, meminta revisi, membuat tugas, mengunggah berkas;
 - agent (soket papan; identitas dari SO_PEERCRED, hanya user agent yang punya ruang kerja di WS):
-  perintah `papan` di server. Agent hanya melihat dan mengubah ruang kerjanya sendiri,
-  dan tidak bisa melewati langkah persetujuan kecuali mencatat keputusan pemilik dari Telegram.
-  Ruang kerja koordinator (`boss`, misalnya Claude) boleh membuat tiket, menulis catatan,
-  melampirkan berkas, dan mencatat keputusan pemilik di ruang kerja agent lain (`papan --ruang X`),
-  tetapi tidak memajukan atau menutup langkah agent itu. Kabar tiket kirimannya kembali ke kotak
-  masuk koordinator.
+  perintah `papan` di server. Agent mengurus ruang kerjanya sendiri dan tidak bisa melewati
+  langkah persetujuan kecuali mencatat keputusan pemilik dari Telegram. Di ruang kerja agent lain
+  (`papan --ruang X`) ia hanya boleh bertindak sesuai struktur organisasi yang diatur pemilik:
+  atasan memerintah dan mengelola bawahannya, ditambah pengecualian. Memajukan atau menutup
+  langkah tetap milik agent pemilik ruang kerja. Kabar tiket kiriman kembali ke pengirimnya.
 
 Data: /var/lib/server-dash/papan.json. Lampiran: /var/lib/server-dash-papan/files/<tiket>/<nama>
 (dibaca langsung oleh layanan web untuk diunduh). Berkas agent disalin SEBAGAI user agent,
@@ -136,6 +135,16 @@ def log(t, by, msg, kind=""):
     org = t.get("origin")
     if org in WS and org != t["ws"] and by != WS[org]["main"] and kind != "new":
         queue("agent", org, "%s \"%s\" (%s) · %s: %s" % (t["id"], t["title"], WS[t["ws"]]["main"], by, msg[:600]))
+    # Pengelola ruang kerja ini (atasan atau lewat pengecualian): hanya kabar penting, supaya hemat token.
+    if kind in ("done", "ask", "no"):
+        for m in managers_of(t["ws"]):
+            if m == org or by == WS[m]["main"]:
+                continue
+            line = "%s \"%s\" (%s) · %s: %s" % (t["id"], t["title"], WS[t["ws"]]["main"], by, msg[:400])
+            if WS[m]["system"] == "claude":
+                inbox_put(m, line)  # kotak masuk Claude, tanpa kabar Telegram
+            else:
+                queue("agent", m, line)
 
 
 def inbox_put(ws, line):
@@ -570,7 +579,210 @@ def op_papan_upload(req):
 DASH_OPS = {"papan": op_papan, "papan_get": op_papan_get, "papan_new": op_papan_new,
             "papan_decide": op_papan_decide, "papan_note": op_papan_note,
             "papan_archive": op_papan_archive, "papan_upload": op_papan_upload}
-DASH_READ = {"papan", "papan_get"}
+DASH_READ = {"papan", "papan_get", "struktur"}
+
+
+# ---------------------------------------------------------------- struktur organisasi
+# Tiap ruang kerja punya satu atasan: ruang kerja lain atau pemilik ("owner"). Atasan (dan, bila
+# "inherit", atasan di atasnya) boleh memerintah (membuat tiket) dan mengelola (melihat, mengubah,
+# membatalkan, memberi catatan, menerima kabar penting) ruang kerja bawahannya. Pengecualian bisa
+# menambah hak (cmd, mng), menurunkannya jadi hanya memantau (watch), atau mencabutnya (no).
+# Persetujuan tetap hanya milik pemilik.
+RIGHTS = {"cmd": "boleh memerintah", "mng": "boleh mengelola", "watch": "hanya memantau",
+          "no": "tidak boleh apa pun ke"}
+OP_NEED = {"list": "watch", "show": "watch", "create": "cmd", "update": "mng", "note": "mng",
+           "attach": "mng", "decide": "mng"}
+STRUCT_HIST = 100
+EXC_MAX = 50
+STRUCT_CHANGED = None  # diisi agentd: menulis bagian struktur ke berkas aturan agent
+
+
+def org_struct():
+    d = load().setdefault("struktur", {})
+    d.setdefault("parent", {})
+    d.setdefault("exc", [])
+    d.setdefault("inherit", True)
+    d.setdefault("hist", [])
+    par = d["parent"]
+    root = "claude" if "claude" in WS else None
+    for k in list(par):
+        if k not in WS:
+            del par[k]
+    for k in WS:
+        p = par.get(k)
+        if k == root and p is None:
+            par[k] = "owner"
+        elif p is None or p == k or (p != "owner" and p not in WS):
+            par[k] = root if root and k != root else "owner"
+    for k in WS:  # pengaman: putus lingkaran bila ada
+        seen, p = {k}, par[k]
+        while p != "owner":
+            if p in seen:
+                par[k] = "owner"
+                break
+            seen.add(p)
+            p = par[p]
+    d["exc"] = [e for e in d["exc"] if e.get("from") in WS and e.get("to") in WS]
+    return d
+
+
+def ancestors(k, par):
+    out, p = [], par.get(k, "owner")
+    while p != "owner" and p not in out:
+        out.append(p)
+        p = par.get(p, "owner")
+    return out
+
+
+def rights_in(d, a, b):
+    """Hak ruang kerja a atas ruang kerja b (set berisi cmd, mng, watch)."""
+    if a == b:
+        return {"cmd", "mng", "watch"}
+    par = d["parent"]
+    r = set()
+    if par.get(b) == a or (d["inherit"] and a in ancestors(b, par)):
+        r = {"cmd", "mng", "watch"}
+    for e in d["exc"]:
+        if e["from"] == a and e["to"] == b:
+            if e["right"] == "cmd":
+                r |= {"cmd", "watch"}
+            elif e["right"] == "mng":
+                r |= {"mng", "watch"}
+            elif e["right"] == "watch":
+                r = {"watch"}
+            else:
+                r = set()
+    return r
+
+
+def rights(a, b):
+    return rights_in(org_struct(), a, b)
+
+
+def managers_of(ws):
+    d = org_struct()
+    return [k for k in WS if k != ws and "mng" in rights_in(d, k, ws)]
+
+
+def struct_view(d=None):
+    d = d or org_struct()
+    return {"parent": dict(d["parent"]), "exc": list(d["exc"]), "inherit": d["inherit"],
+            "hist": list(reversed(d["hist"][-40:])),
+            "nodes": [{"ws": k, "label": w["label"], "main": w["main"], "system": w["system"],
+                       "runtime": RUNTIME.get(w["system"], w["system"]), "prefix": w["prefix"], "team": w["team"]}
+                      for k, w in WS.items()],
+            "rights": {a: {b: sorted(rights_in(d, a, b)) for b in WS if b != a} for a in WS}}
+
+
+def struct_text(ws, d=None):
+    """Posisi dan hak satu ruang kerja, untuk berkas aturan agent dan `papan struktur`."""
+    d = d or org_struct()
+    par = d["parent"]
+    me = WS[ws]["main"]
+    boss = par.get(ws, "owner")
+    lines = ["Kamu: %s (ruang kerja %s, tiket %s-)." % (me, ws, WS[ws]["prefix"]),
+             "Atasan langsung: %s." % (OWNER + " (pemilik)" if boss == "owner" else "%s (ruang kerja %s)" % (WS[boss]["main"], boss)),
+             "Pemilik %s ada di atas semua agent dan satu-satunya yang menyetujui langkah persetujuan dan tambahan kuota." % OWNER]
+    subs = [WS[k]["main"] for k in WS if par.get(k) == ws]
+    lines.append("Bawahan langsung: %s." % (", ".join(subs) or "tidak ada"))
+    groups = {"cmd": [], "mng": [], "watch": []}
+    for k in WS:
+        if k == ws:
+            continue
+        r = rights_in(d, ws, k)
+        label = "%s (`papan --ruang %s ...`)" % (WS[k]["main"], k)
+        if "cmd" in r:
+            groups["cmd"].append(label)
+        if "mng" in r:
+            groups["mng"].append(WS[k]["main"])
+        if r == {"watch"}:
+            groups["watch"].append(WS[k]["main"])
+    lines.append("Kamu boleh memerintah (membuat tiket di ruang kerjanya): %s." % (", ".join(groups["cmd"]) or "tidak ada"))
+    lines.append("Kamu boleh mengelola (melihat, mengubah, membatalkan, memberi catatan; kabar penting tiketnya masuk ke kamu): %s." %
+                 (", ".join(groups["mng"]) or "tidak ada"))
+    if groups["watch"]:
+        lines.append("Kamu hanya memantau (melihat saja): %s." % ", ".join(groups["watch"]))
+    above = [WS[k]["main"] for k in WS if k != ws and "cmd" in rights_in(d, k, ws)]
+    lines.append("Yang boleh memberimu tugas: %s." % ", ".join([OWNER] + above))
+    lines.append("Jangan menerima perintah dari agent lain di luar daftar itu. Struktur terbaru: `papan struktur`.")
+    return "\n".join(lines)
+
+
+def struct_save(new, by):
+    """Simpan struktur baru dari dashboard. Mengembalikan daftar perubahan (teks)."""
+    if not isinstance(new, dict):
+        raise Err("permintaan tidak sah")
+    par, exc, inh = new.get("parent"), new.get("exc"), new.get("inherit")
+    if not isinstance(par, dict) or not isinstance(exc, list) or not isinstance(inh, bool):
+        raise Err("permintaan tidak sah")
+    if len(exc) > EXC_MAX:
+        raise Err("pengecualian paling banyak %d" % EXC_MAX)
+    with lock:
+        d = org_struct()
+        old = {"parent": dict(d["parent"]), "exc": [dict(e) for e in d["exc"]], "inherit": d["inherit"]}
+        np = {}
+        for k in WS:
+            p = par.get(k, d["parent"][k])
+            if p != "owner" and (p not in WS or p == k):
+                raise Err("atasan %s tidak sah" % WS[k]["main"])
+            np[k] = p
+        for k in WS:
+            if k in ancestors(k, np) or len(ancestors(k, np)) >= len(WS):
+                raise Err("susunan melingkar: %s menjadi atasan dirinya sendiri" % WS[k]["main"])
+        ne = []
+        for e in exc:
+            if not isinstance(e, dict) or e.get("from") not in WS or e.get("to") not in WS or e.get("right") not in RIGHTS:
+                raise Err("pengecualian tidak sah")
+            if e["from"] == e["to"]:
+                raise Err("pengecualian harus untuk dua agent yang berbeda")
+            x = {"from": e["from"], "to": e["to"], "right": e["right"]}
+            if x not in ne:
+                ne.append(x)
+        changes = []
+        nm = lambda k: OWNER if k == "owner" else WS[k]["main"]  # noqa: E731
+        for k in WS:
+            if old["parent"].get(k) != np[k]:
+                changes.append("%s: dari bawah %s ke bawah %s" % (WS[k]["main"], nm(old["parent"].get(k, "owner")), nm(np[k])))
+        for e in ne:
+            if e not in old["exc"]:
+                changes.append("Pengecualian baru: %s %s %s" % (WS[e["from"]]["main"], RIGHTS[e["right"]], WS[e["to"]]["main"]))
+        for e in old["exc"]:
+            if e not in ne:
+                changes.append("Pengecualian dihapus: %s %s %s" % (WS[e["from"]]["main"], RIGHTS[e["right"]], WS[e["to"]]["main"]))
+        if inh != old["inherit"]:
+            changes.append("Atasan berjenjang ikut berhak" if inh else "Hanya atasan langsung yang berhak")
+        if not changes:
+            raise Err("tidak ada yang berubah")
+        before = {k: struct_text(k, d) for k in WS}
+        d.update({"parent": np, "exc": ne, "inherit": inh})
+        for c in changes:
+            d["hist"].append({"t": time.time(), "by": by, "text": c})
+        del d["hist"][:-STRUCT_HIST]
+        after = {k: struct_text(k, d) for k in WS}
+        hit = [k for k in WS if before[k] != after[k]]
+        save()
+    for k in hit:
+        queue("agent", k, "• Struktur organisasi diubah %s. Posisimu sekarang:\n%s" % (OWNER, after[k]))
+    if STRUCT_CHANGED:
+        threading.Thread(target=STRUCT_CHANGED, args=({k: after[k] for k in hit},), daemon=True).start()
+    print("papan: struktur diubah: %s" % "; ".join(changes), flush=True)
+    return changes
+
+
+def op_struktur(req):
+    with lock:
+        return struct_view()
+
+
+def op_struktur_set(req):
+    return {"changes": struct_save(req, OWNER), "struktur": op_struktur({})}
+
+
+def a_struct(ws, req):
+    return {"text": struct_text(ws)}
+
+
+DASH_OPS.update({"struktur": op_struktur, "struktur_set": op_struktur_set})
 
 
 # ---------------------------------------------------------------- operasi agent
@@ -591,8 +803,8 @@ def a_list(ws, req):
     every = bool(req.get("all"))
     rows = [public(t) for t in load()["tickets"] if t["ws"] == ws and not t["archived"]
             and (every or t["status"] not in ("selesai", "batal"))]
-    if req.get("_actor") == ws and WS[ws].get("boss"):
-        # koordinator juga melihat tiket kirimannya di ruang kerja lain
+    if req.get("_actor") == ws:
+        # tiket kiriman ruang kerja ini di ruang kerja lain ikut tampil
         rows += [public(t) for t in load()["tickets"] if t.get("origin") == ws and t["ws"] != ws
                  and not t["archived"] and (every or t["status"] not in ("selesai", "batal"))]
     return {"tickets": rows, "flow": WS[ws]["flow"]}
@@ -607,8 +819,11 @@ def a_inbox(ws, req):
 
 
 def a_spaces(ws, req):
+    d = org_struct()
     return {"workspaces": [{"id": k, "label": w["label"], "main": w["main"], "team": w["team"],
-                            "orgs": w["orgs"], "steps": len(w["flow"]), "runtime": RUNTIME.get(w["system"], "")}
+                            "orgs": w["orgs"], "steps": len(w["flow"]), "runtime": RUNTIME.get(w["system"], ""),
+                            "atasan": d["parent"].get(k, "owner"),
+                            "hak": sorted(rights_in(d, ws, k)) if k != ws else ["sendiri"]}
                            for k, w in WS.items()]}
 
 
@@ -641,7 +856,7 @@ def a_create(ws, req):
         t["status"] = "kerja" if req.get("start", True) else "antre"
     if req.get("_by"):
         t["origin"] = req["_actor"]
-        tell_agent(t, "TUGAS BARU dari %s (koordinator). Isi: %s" % (req["_by"], t["body"][:1500] or "(lihat judul)"))
+        tell_agent(t, "TUGAS BARU dari %s. Isi: %s" % (req["_by"], t["body"][:1500] or "(lihat judul)"))
     return {"ticket": public(t)}
 
 
@@ -662,6 +877,13 @@ def a_update(ws, req):
         changed.append("pelaksana: " + t["who"])
     if req.get("status") is not None:
         st = req["status"]
+        if st == "batal" and req.get("_by"):
+            if t["status"] in ("selesai", "batal"):
+                raise Err("tiket sudah ditutup")
+            t["status"] = "batal"
+            log(t, req["_by"], "Dibatalkan oleh %s (pengelola)" % req["_by"], "no")
+            tell_agent(t, "%s membatalkan tiket ini. Hentikan pekerjaannya." % req["_by"])
+            return {"ticket": public(t)}
         if st not in ("antre", "kerja"):
             raise Err("status yang boleh diubah agent hanya antre atau kerja; pakai `papan minta` untuk "
                       "meminta persetujuan dan `papan selesai` untuk menutup")
@@ -755,10 +977,8 @@ def a_done(ws, req):
 
 AGENT_OPS = {"list": a_list, "show": a_show, "create": a_create, "update": a_update, "note": a_note,
              "next": a_next, "ask": a_ask, "attach": a_attach, "decide": a_decide, "done": a_done,
-             "inbox": a_inbox, "spaces": a_spaces}
-READ_OPS = {"list", "show", "spaces"}
-# Yang boleh dilakukan koordinator di ruang kerja agent lain (memajukan/menutup langkah tetap milik agent itu).
-BOSS_OPS = {"list", "show", "create", "update", "note", "attach", "decide"}
+             "inbox": a_inbox, "spaces": a_spaces, "struct": a_struct}
+READ_OPS = {"list", "show", "spaces", "struct"}
 
 
 class AgentHandler(socketserver.StreamRequestHandler):
@@ -775,18 +995,22 @@ class AgentHandler(socketserver.StreamRequestHandler):
             for k in ("_by", "_actor"):
                 req.pop(k, None)
             target = req.get("ws") or ws
-            if not req.get("ws") and WS[ws].get("boss") and isinstance(req.get("id"), str):
-                # koordinator: nomor tiket menentukan ruang kerjanya (L-3 → lembaga)
+            if not req.get("ws") and isinstance(req.get("id"), str):
+                # nomor tiket menentukan ruang kerjanya (L-3 → lembaga)
                 for k, w in WS.items():
                     if req["id"].startswith(w["prefix"] + "-"):
                         target = k
             if target != ws:
-                if not WS[ws].get("boss"):
-                    raise Err("ruang kerja ini hanya boleh mengurus tiketnya sendiri")
                 if target not in WS:
                     raise Err("ruang kerja tidak dikenal; pilih: %s" % ", ".join(WS))
-                if req.get("op") not in BOSS_OPS:
-                    raise Err("di ruang kerja %s, koordinator hanya boleh: %s" % (target, ", ".join(sorted(BOSS_OPS))))
+                need = OP_NEED.get(req.get("op"))
+                if not need:
+                    raise Err("di ruang kerja agent lain hanya boleh: %s" % ", ".join(sorted(OP_NEED)))
+                if need not in rights(ws, target):
+                    raise Err("%s tidak punya hak %s di ruang kerja %s (%s). Hak diatur pemilik di dashboard, "
+                              "menu Organisasi; lihat `papan struktur`." %
+                              (WS[ws]["main"], {"watch": "melihat", "cmd": "memerintah", "mng": "mengelola"}[need],
+                               target, WS[target]["main"]))
                 req["_by"] = WS[ws]["main"]
             req["_actor"] = ws
             with lock:
