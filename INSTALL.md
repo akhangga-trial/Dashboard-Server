@@ -3,7 +3,8 @@
 Panduan ini memasang dashboard ke server Linux Anda sendiri. Hasilnya: halaman web HTTPS
 dengan login password dan kode dari aplikasi autentikator di HP, berisi status server, panel
 kendali agent [OpenClaw](https://openclaw.ai) dan [Hermes Agent](https://github.com/NousResearch/hermes-agent),
-dan halaman **Pemasangan** untuk memasang alat server dan skill agent dengan satu tombol.
+halaman **Pemasangan** untuk memasang alat server, agent, dan skill agent dengan satu tombol, serta
+**Papan Tugas** bersama untuk pemilik dan agent.
 
 Waktu yang dibutuhkan: sekitar 15 menit untuk dashboard, ditambah waktu penyiapan OpenClaw dan Hermes.
 
@@ -142,6 +143,27 @@ sudo -iu hermes hermes gateway install
 
 Setelah itu, muat ulang halaman Agent di dashboard.
 
+### Agent CLI (Codex, Gemini CLI, OpenCode, Antigravity)
+
+Bagian **Agent** di halaman Pemasangan juga memasang agent baris perintah. Tiap agent mendapat user Linux
+sendiri (misalnya `codex`), folder kerja `~/kerja`, dan izin baca-tulis terbatas di folder rumahnya.
+
+Penyiapannya memakai wizard enam langkah:
+
+1. **Pasang.** Codex, Gemini CLI, dan OpenCode lewat npm sebagai user agent; Antigravity lewat skrip resmi.
+2. **Login.**
+   - Codex: login akun lewat kode perangkat, atau API key.
+   - Gemini CLI: API key, disimpan di `~/.config/papan-agent.env` dengan izin 600.
+   - Antigravity: login Google. Buka tautan yang tampil, lalu tempel kodenya dalam 60 detik.
+   - OpenCode: tidak perlu login, karena ada model gratis.
+3. **Peran.** Ditulis ke `PERAN.md`, `AGENTS.md`, dan `GEMINI.md` di folder kerja.
+4. **Ruang kerja.** Ruang sendiri di Papan Tugas, dengan awalan X, G, O, atau A.
+5. **Izin.** Hanya mengubah berkas di folder kerja, atau bebas penuh; lalu akses internet nyala atau mati; lalu model.
+6. **Uji.** Satu perintah percobaan.
+
+Agent yang terpasang muncul di tab **Agent**, bagian "Agent lain". Tiket baru di ruang kerjanya
+dijalankan sebagai satu perintah sekali jalan, dan jawabannya ditulis sebagai catatan di tiket.
+
 ### Skill agent
 
 Bagian **Skill agent** di halaman Pemasangan mencari skill di registry resmi:
@@ -206,7 +228,57 @@ sudo -iu openclaw env XDG_RUNTIME_DIR=/run/user/$(id -u openclaw) systemctl --us
 Lalu tekan **Sambungkan browser** di menu samping sekali per browser. Dashboard membuat tautan login
 sekali pakai; token gateway tidak pernah dikirim ke browser.
 
-## 8. Memperbarui dashboard
+## 8. Papan Tugas
+
+Papan Tugas berjalan di dalam `agentd`. Ia ikut terpasang dengan `install.sh`, bersama perintah `papan` untuk agent.
+Pemberitahuan ke pemilik dikirim lewat Telegram. Isi `TG_CHAT` di `server.conf`, juga `DASH_URL` dan
+`OWNER_NAME` kalau perlu, lalu jalankan ulang `install.sh`.
+
+Agent memakai perintah `papan` dari terminalnya:
+
+```bash
+papan daftar               # tiket di ruang kerja agent ini
+papan lihat L-12           # isi tiket
+papan catat L-12 "teks"    # tambah catatan
+papan bantuan              # semua perintah
+```
+
+Identitas agent diambil dari user Linux pemanggil, bukan dari isi perintah.
+
+Langkah yang butuh persetujuan hanya bisa disetujui pemilik dari dashboard.
+
+Ruang koordinator (di server asal: Claude Code sebagai user `claude`) boleh:
+- melihat semua ruang kerja dengan `papan ruang`;
+- membuat atau mengubah tiket di ruang lain dengan `papan --ruang NAMA-RUANG ...`;
+- membaca kabar tiket buatannya dengan `papan kotak`.
+
+Ruang koordinator ditulis langsung di `kode/papan.py` (`WS["claude"]`). Sesuaikan atau hapus entri itu kalau server
+Anda tidak memakai Claude Code.
+
+## 9. Terminal Claude (opsional)
+
+Menu samping punya tautan **Terminal Claude**. Tautan ini membuka sesi tmux `telegram` milik user `claude` di browser.
+Halamannya punya login kedua: akun, password, dan kode autentikator sendiri. Hanya akun yang didaftarkan
+root yang bisa masuk.
+
+Pasang sekali sebagai root:
+
+```bash
+sudo bash kode/claude-term-setup.sh      # ttyd + layanan claude-term
+sudo claude-term-user add NAMA           # password (minimal 12 karakter) + kode autentikator baru
+```
+
+ttyd hanya mendengar di soket Unix `/run/claude-term/ttyd.sock`. Soket itu hanya bisa dicapai user
+`claude` dan layanan web dashboard, tidak terbuka ke jaringan.
+
+Untuk akun lain:
+- `claude-term-user list` melihat daftar akun;
+- `claude-term-user del NAMA` menghapus akun dan langsung memutus sesinya.
+
+Kalau user atau nama sesi tmux Anda berbeda, jalankan dengan `CLAUDE_USER=...` dan ubah `tmux attach -t telegram` di
+skrip.
+
+## 10. Memperbarui dashboard
 
 ```bash
 cd /root/Dashboard-Server
@@ -218,7 +290,7 @@ Pasang selalu lewat `install.sh`. Jangan menyalin `index.html` langsung ke `/opt
 itu berisi tanda `__SSH_2FA__` yang diisi pemasang dari `server.conf`. Layanan web dinyalakan ulang,
 jadi Anda perlu login lagi.
 
-## 9. Menyesuaikan nama
+## 11. Menyesuaikan nama
 
 Kode ini berasal dari satu server tertentu, jadi beberapa nama masih tertulis langsung:
 
@@ -230,16 +302,18 @@ Kode ini berasal dari satu server tertentu, jadi beberapa nama masih tertulis la
 
 Setelah mengubah, jalankan ulang `bash kode/install.sh`.
 
-## 10. Keamanan, ringkas
+## 12. Keamanan, ringkas
 
 - Login: password (disimpan sebagai hash PBKDF2-SHA256) dan kode autentikator. Percobaan login gagal berulang dikunci sementara.
 - Semua tindakan yang mengubah sesuatu hanya terbuka untuk login dengan kode HP, dan permintaan dari situs lain ditolak.
 - `agentd` berjalan sebagai root tetapi dikurung `ProtectSystem=strict` dan hanya menjalankan daftar perintah tetap. Berkas agent ditulis sebagai user pemilik agent, dan versi lamanya disimpan.
 - Halaman Pemasangan tidak menerima perintah bebas dari browser. Ia hanya menjalankan resep di `installer.py` atau perintah pasang skill resmi, dengan nama skill yang diperiksa ketat.
 - Sertifikat HTTPS buatan sendiri. Kalau dashboard dibuka ke internet, pertimbangkan membatasi port 8443 untuk IP tertentu atau memakai terowongan SSH saja.
+- Agent di Papan Tugas dikenali dari user Linux pemanggil (SO_PEERCRED), dan langkah persetujuan hanya bisa diambil pemilik.
+- Terminal Claude memberi akses penuh ke sesi Claude Code, jadi ia dikunci login kedua dengan akun dan kode autentikator sendiri, dan hanya lewat soket Unix.
 - Jangan menaruh password, token, atau kunci API di `server.conf` atau di repo.
 
-## 11. Masalah yang sering muncul
+## 13. Masalah yang sering muncul
 
 | Gejala | Penyebab dan jalan keluar |
 | --- | --- |
@@ -248,9 +322,11 @@ Setelah mengubah, jalankan ulang `bash kode/install.sh`.
 | Daftar agent kosong | OpenClaw/Hermes belum terpasang atau belum disiapkan (langkah 6). Kunjungan pertama setelah layanan dinyalakan bisa butuh sekitar 15 detik. |
 | Pemasangan "Terhenti" | Lihat log di halaman Pemasangan, atau `journalctl -u 'server-dash-install@*' -n 100`. |
 | "Dashboard Hermes tidak menjawab" | Layanan `hermes-dashboard` milik user `hermes` mati (langkah 7). |
+| "Terminal Claude tidak menjawab" | Cek `systemctl status claude-term`; folder dan soket di `/run/claude-term` harus bergrup `srvdash`. |
+| Agent CLI tidak menjawab tiket | Pastikan sudah login (langkah 2 wizard), lalu lihat `journalctl -u server-dash-agentd -n 100`. |
 | Log dashboard | `journalctl -u server-dash-web -u server-dash-agentd -n 100` |
 
-## 12. Mencopot
+## 14. Mencopot
 
 Tidak menyentuh agent maupun alat yang sudah dipasang.
 
@@ -258,9 +334,11 @@ Tidak menyentuh agent maupun alat yang sudah dipasang.
 systemctl disable --now server-dash-web server-dash-agentd server-dash-collector
 rm /etc/systemd/system/server-dash-*.service
 systemctl daemon-reload
-rm -rf /opt/server-dash /etc/server-dash /var/lib/server-dash
+rm -rf /opt/server-dash /etc/server-dash /var/lib/server-dash /var/lib/server-dash-papan /usr/local/bin/papan
 rm /usr/local/sbin/server-dash-passwd /usr/local/sbin/server-dash-2fa
 ufw delete allow 8443/tcp
+# bila Terminal Claude dipasang:
+systemctl disable --now claude-term; rm /etc/systemd/system/claude-term.service /usr/local/sbin/claude-term-user
 userdel srvdash
 ```
 

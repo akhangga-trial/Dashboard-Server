@@ -14,6 +14,27 @@ Halaman **Koneksi** menyambungkan penyedia model AI (login resmi atau API key), 
 custom (endpoint kompatibel OpenAI atau Anthropic, untuk Hermes dan OpenClaw), dan server MCP,
 lengkap dengan tabel "Koneksi saya" untuk tes, ubah, nyala/mati, dan hapus.
 
+**Papan Tugas** adalah papan tiket bersama untuk pemilik dan agent:
+- Tiap tim punya ruang kerja sendiri dengan nomor tiket berawalan huruf (misalnya `L-12`).
+- Tiket bergerak lewat alur langkah yang bisa diberi persetujuan pemilik, dan bisa memuat lampiran.
+- Agent memakai perintah `papan` di terminalnya. Identitasnya dikenali dari user Linux, jadi agent tidak bisa mengaku sebagai agent lain.
+- Kabar tiket dikirim ke pemilik lewat Telegram.
+
+Satu ruang kerja bisa dijadikan **koordinator**. Di server asal ini koordinatornya Claude Code, yang
+berjalan sebagai user `claude`. Koordinator boleh:
+- membuat tiket di ruang agent lain;
+- mengikuti tiket buatannya, karena setiap perubahan pada tiket itu masuk ke kotak masuknya (`papan kotak`).
+
+**Agent CLI** dipasang dari bagian Agent di halaman Pemasangan. Pilihannya: Codex, Gemini CLI,
+OpenCode, dan Antigravity. Tiap agent:
+- berjalan sebagai user Linux sendiri;
+- disiapkan lewat wizard: pasang, login, peran, ruang kerja di Papan Tugas, izin, lalu uji;
+- muncul di tab Agent bagian "Agent lain";
+- menerima tiket dari Papan Tugas dan menuliskan jawabannya sebagai catatan di tiket itu.
+
+**Terminal Claude** (opsional) membuka sesi Claude Code (tmux) di browser, di balik login kedua.
+Login kedua ini memakai akun, password, dan kode autentikator yang terpisah dari login dashboard.
+
 Hanya memakai pustaka standar Python 3. Tidak ada dependensi pihak ketiga.
 
 ## Memasang
@@ -38,7 +59,11 @@ itu, jadi pasang `index.html` lewat `install.sh`, bukan dengan menyalinnya langs
 | `agentd.py` | Layanan root yang hanya menerima perintah dari `web.py` lewat soket lokal; semua baca/tulis berkas agent dijalankan sebagai user pemilik agent lewat `fileop.py`. |
 | `collector.py` | Pengumpul data status server (hanya membaca). |
 | `fileop.py` | Pembantu baca/tulis berkas yang dijalankan dengan hak user agent. |
-| `installer.py` | Daftar resep pemasangan alat dan pelaksananya (layanan `server-dash-install@`). |
+| `installer.py` | Daftar resep pemasangan alat dan agent CLI, beserta pelaksananya (layanan `server-dash-install@`). |
+| `papan.py` | Papan Tugas: tiket, alur, kotak masuk koordinator, pemberitahuan. Dijalankan di dalam `agentd`. |
+| `papan-cli.py` | Perintah `papan` untuk agent, lewat soket `/run/server-dash-ctl/papan.sock`. |
+| `claude-term-setup.sh` | Pemasang Terminal Claude: ttyd di soket Unix yang tersambung ke sesi tmux Claude Code. |
+| `claude-term-user.py` | Perintah `claude-term-user` untuk menambah, menghapus, dan melihat akun Terminal Claude. |
 | `index.html`, `login.html` | Antarmuka web. |
 | `setpass.py`, `set2fa.py` | Perintah untuk memasang password dan kode autentikator dari terminal. |
 | `install.sh` | Pemasang. Aman dijalankan ulang. |
