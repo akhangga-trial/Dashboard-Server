@@ -4678,6 +4678,45 @@ def ang_evaluate(p, u, st, per, cfg, amb):
                            (name, PERIODS[per["kind"]], usage))
 
 
+HM_LIMIT_RE = re.compile(r"^Current (session|week):\s*(\d+)% remaining \((\d+)% used\)\s*(?:•\s*resets in ([^(]+?)\s*(?:\((.*?)\))?)?$")
+
+
+def ang_providers():
+    """Batas langganan dari penyedia: OpenAI (dibaca OpenClaw) dan Anthropic (dibaca Hermes). Hanya informasi."""
+    out = []
+
+    def oc():
+        d = first_json(oc_cli("openclaw status --usage --json", timeout=120).stdout).get("usage") or {}
+        for p in d.get("providers") or []:
+            ws = [{"label": {"5h": "Jendela 5 jam", "Week": "Mingguan"}.get(str(w.get("label")), str(w.get("label"))),
+                   "used": int(w.get("usedPercent") or 0),
+                   "reset": (int(w["resetAt"]) // 1000) if isinstance(w.get("resetAt"), (int, float)) else None}
+                  for w in p.get("windows") or []]
+            if ws:
+                out.append({"name": "%s (%s)" % (p.get("displayName") or p.get("provider"), p.get("plan") or "langganan"),
+                            "via": "dibaca lewat OpenClaw", "windows": ws})
+
+    def hm():
+        r = hm_cli("hermes usage", timeout=60)
+        prov, ws = "", []
+        for line in r.stdout.decode("utf-8", "replace").splitlines():
+            line = line.strip()
+            if line.startswith("Provider:"):
+                prov = line.split(":", 1)[1].strip()
+            m = HM_LIMIT_RE.match(line)
+            if m:
+                ws.append({"label": "Jendela 5 jam" if m.group(1) == "session" else "Mingguan", "used": int(m.group(3)),
+                           "reset_text": ("dalam " + re.sub(r"(\d+)([dhm])", lambda x: x.group(1) + {"d": " hari", "h": " jam", "m": " menit"}[x.group(2)],
+                                                    m.group(4).strip()) if m.group(4) else "")[:60]})
+        if ws:
+            out.append({"name": "%s (langganan)" % (prov.capitalize() or "Anthropic"), "via": "dibaca lewat Hermes",
+                        "windows": ws})
+    for ok, e in par(oc, hm):
+        if not ok:
+            print("anggaran: batas penyedia tidak terbaca: %r" % (e,), flush=True)
+    return out
+
+
 def build_anggaran():
     agents = get_agents()
     poss = ang_positions(agents)
@@ -4689,7 +4728,8 @@ def build_anggaran():
     oc = [p for p in poss if p["system"] == "openclaw"]
     fns = [(lambda aid=p["id"]: ang_oc_rows(aid, cut_date)) for p in oc]
     fns += [lambda: ang_hm_raw(cut) if any(p["system"] == "hermes" for p in poss) else [],
-            lambda: ang_claude_rows(cut) if any(p["system"] == "claude" for p in poss) else []]
+            lambda: ang_claude_rows(cut) if any(p["system"] == "claude" for p in poss) else [],
+            ang_providers]
     res = par(*fns)
     rows, errors = {}, []
     oc_rows = {}
@@ -4706,6 +4746,7 @@ def build_anggaran():
         hm_raw = None
         errors += [p["key"] for p in poss if p["system"] == "hermes"]
         print("anggaran: pemakaian Hermes tidak terbaca: %r" % (res[len(oc)][1],), flush=True)
+    ok_p, provs = res[len(oc) + 2]
     ok_c, cv = res[len(oc) + 1]
     if ok_c:
         rows["claude"] = cv
@@ -4715,9 +4756,12 @@ def build_anggaran():
     with ang_lock:
         d = ang_get()
         kurs, amb = float(d["settings"]["kurs"]), int(d["settings"]["ambang"])
+        dper = d["settings"].get("periode", "bulan")
+        dact = d["settings"].get("aksi", "tahan")
         for p in poss:
-            cfg = d["pos"].get(p["key"], {})
-            per = pers[cfg.get("period") if cfg.get("period") in PERIODS else "bulan"]
+            cfg = dict(d["pos"].get(p["key"], {}))
+            cfg.setdefault("action", dact)
+            per = pers[cfg.get("period") if cfg.get("period") in PERIODS else dper]
             st = d["state"].setdefault(p["key"], {})
             row = dict(p, period=per["kind"], period_id=per["id"], action=cfg.get("action", "tahan"),
                        reset=per["end"])
@@ -4741,6 +4785,7 @@ def build_anggaran():
         events = list(reversed(d["events"][-60:]))
         settings = dict(d["settings"])
     return {"ts": now, "rows": out, "events": events, "settings": settings,
+            "providers": provs if ok_p else [],
             "periods": {k: {"id": v["id"], "start": v["start"], "end": v["end"]} for k, v in pers.items()},
             "unread": errors}
 
@@ -4830,14 +4875,19 @@ def op_ang_release(req):
 
 def op_ang_settings(req):
     kurs, amb = req.get("kurs"), req.get("ambang")
+    dper, dact = req.get("periode", "bulan"), req.get("aksi", "tahan")
+    if dper not in PERIODS or dact not in ANG_ACTIONS:
+        raise Err("pilihan tidak sah")
     if not isinstance(kurs, (int, float)) or isinstance(kurs, bool) or not 1000 <= kurs <= 100000:
         raise Err("kurs harus angka rupiah per dolar, 1.000 sampai 100.000")
     if not isinstance(amb, int) or isinstance(amb, bool) or not 50 <= amb <= 95:
         raise Err("ambang harus 50 sampai 95 persen")
     with ang_lock:
         d = ang_get()
-        d["settings"].update({"kurs": kurs, "ambang": amb})
-        ang_event("atur", "", "Pengaturan anggaran: kurs Rp %s per dolar, ambang %d%%." % (format(int(kurs), ",").replace(",", "."), amb))
+        d["settings"].update({"kurs": kurs, "ambang": amb, "periode": dper, "aksi": dact})
+        ang_event("atur", "", "Pengaturan anggaran: kurs Rp %s per dolar, ambang %d%%, periode bawaan %s, di 100%%: %s." %
+                  (format(int(kurs), ",").replace(",", "."), amb, dper,
+                   "tahan tugas baru" if dact == "tahan" else "hanya beri tahu"))
         ang_save()
     angstate["dirty"] = True
     return {"ok": True}

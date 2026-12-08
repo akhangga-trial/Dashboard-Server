@@ -396,6 +396,26 @@ button.onode:hover{border-color:var(--ink2)}
 .qev time{font:11px var(--mono);color:var(--muted);margin-right:8px}
 .pill.w{color:var(--warn)}.pill.c{color:var(--crit)}.pill.g{color:var(--good)}.pill.m{color:var(--muted)}
 .qstats .v.warn{color:var(--warn)}.qstats .v.crit{color:var(--crit)}
+.qstats{grid-template-columns:repeat(4,1fr)}
+.qstats .qpct{color:var(--muted)}
+.qpct.warn{color:var(--warn)}.qpct.crit{color:var(--crit)}.qmut{color:var(--muted)}
+.qtab td{vertical-align:middle}
+.qtab tr.qsubrow td{font-size:13px}.qtab tr.qsubrow td:first-child{padding-left:28px;color:var(--ink2)}
+.qfoot{margin-top:10px}
+.btn.sm{padding:6px 10px;font-size:11px}
+.qrules,.qprov{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.qrules h3{margin:0 0 6px;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+.qrules h3.good{color:var(--good)}.qrules h3.warn{color:var(--warn)}.qrules h3.crit{color:var(--crit)}
+.qrules p{margin:0;font-size:13px;color:var(--ink2)}
+.qset{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-end;font-size:13px}
+.qset label{display:block;font:12px var(--mono);color:var(--muted);margin-bottom:6px}
+.qset input[type=number],.qset select{font:13px var(--mono);color:var(--ink);background:var(--page);border:1px solid var(--border);border-radius:8px;padding:6px 8px;width:120px}
+.qset select{width:auto}
+.qseg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.qseg button{background:none;border:0;color:var(--ink2);font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:7px 10px;cursor:pointer}
+.qseg button.on{background:var(--ink);color:var(--on)}
+.qprov .qbar{min-width:0}
+@media (max-width:900px){.qstats{grid-template-columns:1fr 1fr}.qrules,.qprov{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -2700,8 +2720,18 @@ function orgTree(k){
   if(k!=='owner'){var g2=OS.info[k];if(g2.team&&g2.team.length){var tm=h('div','oteam');tm.appendChild(h('div','olab','Tim '+g2.name));
     g2.team.forEach(function(t){tm.appendChild(orgNode(t,'sm',t.key?OS.q[t.key]:null,amb))});w.appendChild(tm)}}
   var ks=Object.keys(OS.st.parent).filter(function(x){return OS.st.parent[x]===k});
-  if(ks.length){var c=h('div','okids');ks.forEach(function(x){c.appendChild(orgTree(x))});w.appendChild(c)}
+  var ex=k===OS.hub?orgExtras():[];
+  if(ks.length||ex.length){var c=h('div','okids');ks.forEach(function(x){c.appendChild(orgTree(x))});ex.forEach(function(x){c.appendChild(x)});w.appendChild(c)}
   return w;
+}
+function orgExtras(){
+  /* Agent tanpa ruang kerja papan dan agent yang belum dipasang: satu kolom di samping agent lain (seperti mockup). */
+  var out=[],amb=OS.amb;
+  if(OS.loose.length){var s=h('div','osub'),tm=h('div','oteam');tm.appendChild(h('div','olab','Tanpa ruang kerja papan'));
+    OS.loose.forEach(function(x){tm.appendChild(orgNode(x,'sm',OS.q[x.key],amb))});s.appendChild(tm);out.push(s)}
+  if(OS.pending&&OS.pending.length){var s2=h('div','osub'),tg=h('div','oteam ghost');tg.appendChild(h('div','olab','Belum dipasang'));
+    OS.pending.forEach(function(t){tg.appendChild(orgNode({name:t.name,role:t.role},'sm ghost',null,amb))});s2.appendChild(tg);out.push(s2)}
+  return out;
 }
 function orgDraw(){
   var box=$('vOrg'),amb=OS.amb;box.textContent='';
@@ -2712,14 +2742,9 @@ function orgDraw(){
   lb.appendChild(cb);lb.appendChild(document.createTextNode(' Atasan di atasnya ikut berhak (berjenjang)'));tb.appendChild(lb);
   var om=h('span','msg');om.id='osMsg';tb.appendChild(om);box.appendChild(tb);
   box.appendChild(h('p','desc',OS.edit?'Seret kotak agent utama ke kotak lain untuk menjadikannya bawahan; ke kotak '+OS.owner+' untuk langsung di bawah Anda. Timnya ikut pindah.':'Disusun dari agent yang terpasang dan diatur di sini. Ketuk kotak untuk membuka agent; tombol ⚙ untuk mengatur posisi dan haknya (cara untuk HP).'));
+  var top=Object.keys(OS.st.parent).filter(function(x){return OS.st.parent[x]==='owner'});
+  OS.hub=top.indexOf('claude')>=0?'claude':(top[0]||'owner');
   var card=h('div','panel'),org=h('div','org');org.appendChild(orgTree('owner'));
-  var extra=OS.loose.concat([]);
-  if(extra.length||(OS.pending&&OS.pending.length)){
-    var row=h('div','okids');
-    if(extra.length){var tm=h('div','oteam');tm.appendChild(h('div','olab','Tanpa ruang kerja papan'));extra.forEach(function(x){tm.appendChild(orgNode(x,'sm',OS.q[x.key],amb))});row.appendChild(tm)}
-    if(OS.pending&&OS.pending.length){var tg=h('div','oteam ghost');tg.appendChild(h('div','olab','Belum ada'));OS.pending.forEach(function(t){tg.appendChild(orgNode({name:t.name,role:t.role},'sm ghost',null,amb))});row.appendChild(tg)}
-    org.appendChild(row);
-  }
   card.appendChild(org);
   var lg=h('div','olegend');
   [['ok','berjalan'],['w','kuota ≥ '+amb+'%'],['c','ditahan (kuota habis)'],['','mati / belum dipasang']].forEach(function(x){
@@ -2801,28 +2826,48 @@ function angPost(path,body,m){
   return api(path,body).then(function(){m.className='msg ok';m.textContent='Tersimpan';angView(true)})
     .catch(function(e){m.className='msg err';m.textContent=emsg(e)});
 }
+var ANG_UNIT=(function(){try{return localStorage.getItem('angUnit')||'token'}catch(e){return 'token'}})();
+var BULAN=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+function angReset(kind){
+  var n=new Date(),r;
+  if(kind==='hari'){r=new Date(n.getFullYear(),n.getMonth(),n.getDate()+1)}
+  else if(kind==='minggu'){var dd=(8-n.getDay())%7||7;r=new Date(n.getFullYear(),n.getMonth(),n.getDate()+dd)}
+  else r=new Date(n.getFullYear(),n.getMonth()+1,1);
+  var days=Math.ceil((r-n)/864e5);
+  return {v:days<=1?Math.max(1,Math.round((r-n)/36e5))+' jam':days+' hari',s:r.getDate()+' '+BULAN[r.getMonth()]+' '+r.getFullYear()};
+}
+function angAmt(r,tok){
+  /* Tampilkan jumlah token, atau perkiraan rupiah bila satuan "Perkiraan Rp" dipilih dan harganya diketahui. */
+  if(ANG_UNIT==='rp'&&r&&r.tokens>0&&r.rp>0)return '≈ '+rp(tok*r.rp/r.tokens);
+  return ftok(tok)+(ANG_UNIT==='rp'&&r&&!r.rp?' token':'');
+}
+function angAnth(d){var p=(d.providers||[]).filter(function(x){return /^anthropic/i.test(x.name)})[0];if(!p)return null;
+  return p.windows.filter(function(w){return w.label==='Mingguan'})[0]||p.windows[0]||null}
 function angDraw(box,d){
   var amb=d.settings.ambang,meas=d.rows.filter(function(r){return !r.unmeasured&&!r.error});
+  var dper=d.settings.periode||'bulan',now=new Date(d.ts*1000);
   box.textContent='';
-  box.appendChild(h('h2',null,'Anggaran kuota'));
-  box.appendChild(h('p','desc','Tiap agent bisa diberi kuota token per hari, minggu, atau bulan. Di '+amb+'% Anda mendapat permintaan tambahan kuota (di sini dan Telegram). Di 100% tugas baru agent itu ditahan bila diatur begitu. Kabar juga dikirim saat agent pindah ke model cadangan.'));
+  box.appendChild(h('h2',null,'Anggaran kuota · '+BULAN[now.getMonth()]+' '+now.getFullYear()));
+  box.appendChild(h('p','desc','Tiap agent punya kuota token '+PER_EVERY[dper]+' (bisa diubah per agent: harian, mingguan, atau bulanan). Saat pemakaian sampai '+amb+'%, Anda mendapat permintaan tambahan kuota di sini dan di Telegram. Kuota kembali penuh saat periode berganti.'));
+
   var st=h('div','qstats');
-  function stat(k,v,s,cls){var c=h('div','card');c.appendChild(h('div','k',k));c.appendChild(h('div','v'+(cls?' '+cls:''),v));if(s)c.appendChild(h('div','desc',s));st.appendChild(c)}
+  function stat(k,v,s,cls){var c=h('div','card');c.appendChild(h('div','k',k));c.appendChild(h('div','v'+(cls?' '+cls:''),v));if(s)c.appendChild(h('div','qpct',s));st.appendChild(c)}
   var tok=meas.reduce(function(a,r){return a+r.tokens},0),rpx=meas.reduce(function(a,r){return a+r.rp},0);
-  var hot=d.rows.filter(function(r){return r.pct!=null&&r.pct>=amb}),held=d.rows.filter(function(r){return r.held});
-  stat('Terpakai, periode berjalan',ftok(tok),'semua agent yang terukur');
-  stat('Perkiraan biaya',rp(rpx),'harga per token dari OpenClaw dan Hermes');
-  stat('Agent ≥ '+amb+'%',String(hot.length),hot.map(function(r){return r.name}).join(', ')||'tidak ada',hot.length?'warn':'');
-  stat('Ditahan',String(held.length),held.map(function(r){return r.name}).join(', ')||'tidak ada',held.length?'crit':'');
+  var capped=meas.filter(function(r){return r.cap}),cap=capped.reduce(function(a,r){return a+r.cap},0),proj=capped.reduce(function(a,r){return a+r.proj},0);
+  var hot=d.rows.filter(function(r){return r.pct!=null&&r.pct>=amb}),rs=angReset(dper);
+  stat('Terpakai '+PER_LABEL[dper],ANG_UNIT==='rp'?rp(rpx):ftok(tok),ANG_UNIT==='rp'?ftok(tok)+' token':(cap?'dari '+ftok(cap)+' token kuota':'≈ '+rp(rpx)));
+  stat('Perkiraan akhir periode',cap?ftok(proj):'–',cap?Math.round(proj/cap*100)+'% total kuota':'belum ada agent berkuota',cap&&proj>=cap*amb/100?'warn':'');
+  stat('Agent ≥ '+amb+'%',String(hot.length),hot.map(function(r){return r.name+(r.held?' (ditahan)':'')}).join(', ')||'tidak ada',hot.length?'warn':'');
+  stat('Reset',rs.v,rs.s);
   box.appendChild(st);
 
   var asks=d.rows.filter(function(r){return r.request});
   if(asks.length){
     box.appendChild(h('h2',null,'Permintaan tambahan kuota'));
     asks.forEach(function(r){
-      var c=h('div','panel qask'),hd=h('div','hd');
+      var c=h('div','card qask'),hd=h('div','hd');
       hd.appendChild(h('span','pill w','perlu persetujuan'));hd.appendChild(h('b',null,r.name+' minta tambahan kuota'));
-      hd.appendChild(h('span','desc',when(r.request.t)));c.appendChild(hd);
+      hd.appendChild(h('span','qpct',when(r.request.t)));c.appendChild(hd);
       c.appendChild(h('p',null,'Pemakaian '+r.name+' '+PER_LABEL[r.period]+' sudah '+Math.round(r.pct)+'% ('+ftok(r.tokens)+' dari '+ftok(r.cap)+' token). Perkiraan sampai akhir periode: '+ftok(r.proj)+' token.'+(r.held?' Tugas barunya sedang ditahan.':'')));
       var f=h('div','qform'),w=h('div');w.appendChild(h('label',null,'Tambahan (juta token)'));
       var inp=h('input');inp.type='number';inp.min='0.001';inp.step='0.1';inp.value=String(+(r.request.suggest/1e6).toFixed(3));w.appendChild(inp);f.appendChild(w);
@@ -2830,46 +2875,96 @@ function angDraw(box,d){
       ok.onclick=function(){var v=Math.round(parseFloat(inp.value)*1e6);if(!(v>=1000)){m.className='msg err';m.textContent='Isi jumlah tambahan';return}
         angPost('/api/anggaran/decide',{pos:r.key,decision:'setuju',amount:v},m)};
       no.onclick=function(){angPost('/api/anggaran/decide',{pos:r.key,decision:'tolak'},m)};
-      f.appendChild(ok);f.appendChild(no);f.appendChild(m);c.appendChild(f);box.appendChild(c);
+      f.appendChild(ok);f.appendChild(no);f.appendChild(m);c.appendChild(f);
+      c.appendChild(h('div','qpct','Juga dikirim ke Telegram Anda.'));box.appendChild(c);
     });
   }
 
   box.appendChild(h('h2',null,'Kuota per agent'));
   var form=h('div');
-  var rows=d.rows.map(function(r){
-    var nm=h('div');nm.appendChild(h('div','name',r.name));nm.appendChild(h('div','s',r.runtime+(r.main?'':' · anggota')));
-    var kuota=r.cap?ftok(r.cap)+' '+PER_EVERY[r.period]+(r.bonus?' (+'+ftok(r.bonus)+')':''):'tanpa batas';
-    var used=h('div'),status;
-    if(r.unmeasured){used.textContent='belum terukur';status=h('span','pill m','belum')}
-    else if(r.error){used.textContent='tidak terbaca';status=h('span','pill m','?')}
-    else{
-      used.appendChild(h('div',null,ftok(r.tokens)+' '+PER_LABEL[r.period]));
-      r.models.slice(0,3).forEach(function(m){used.appendChild(h('div','s',shortModel(m.model)+': '+ftok(m.tokens)+(m.sub?' · langganan':'')))});
-      if(r.cap){used.appendChild(qBar(r,amb));used.appendChild(h('div','qpct',Math.round(r.pct)+'% · perkiraan akhir '+ftok(r.proj)))}
-      status=r.held?h('span','pill c','ditahan'):r.pct==null?h('span','pill m','tanpa batas'):r.pct>=100?h('span','pill c','penuh'):r.pct>=amb?h('span','pill w','≥ '+amb+'%'):h('span','pill g','aman');
+  var card=h('div','card tw'),t=h('table','t qtab'),th=h('thead'),hr=h('tr'),tb=h('tbody');
+  ['Agent','Kuota','Terpakai','Pemakaian','Status',''].forEach(function(x){hr.appendChild(h('th',null,x))});th.appendChild(hr);t.appendChild(th);
+  var mains=d.rows.filter(function(r){return r.main}),subs=d.rows.filter(function(r){return !r.main});
+  function row(r,par){
+    var tr=h('tr',par?'qsubrow':null),c;
+    c=h('td');if(par)c.appendChild(document.createTextNode(r.name));else{c.appendChild(h('b',null,r.name));c.appendChild(h('div','qpct',r.runtime))}tr.appendChild(c);
+    c=h('td','mono');
+    if(r.cap)c.textContent=ftok(r.cap)+' '+PER_EVERY[r.period]+(r.bonus?' (+'+ftok(r.bonus)+')':'');
+    else if(par){c.textContent='bagian '+par.name;c.className='mono qmut'}
+    else c.textContent=r.system==='claude'?'langganan':'tanpa batas';
+    tr.appendChild(c);
+    c=h('td','mono');
+    if(r.unmeasured)c.textContent='belum terukur';else if(r.error)c.textContent='tidak terbaca';
+    else{c.textContent=angAmt(r,r.tokens);if(!par&&ANG_UNIT!=='rp'&&r.rp)c.appendChild(h('div','qpct','≈ '+rp(r.rp)));
+      if(!par&&r.sub_tokens)c.appendChild(h('div','qpct',ftok(r.sub_tokens)+' lewat langganan'))}
+    tr.appendChild(c);
+    c=h('td');c.style.minWidth='170px';
+    if(!r.unmeasured&&!r.error){
+      if(r.cap){c.appendChild(qBar(r,amb));c.appendChild(h('div','qpct'+(qClass(r,amb)==='w'?' warn':qClass(r,amb)==='c'?' crit':''),Math.round(r.pct)+'%'+(r.request?' · menunggu persetujuan':'')+' · akhir ≈ '+ftok(r.proj)))}
+      else if(par&&par.cap){var q={pct:Math.min(100,r.tokens/par.cap*100)};var b=h('div','qbar'),i=h('i');i.style.width=q.pct+'%';b.appendChild(i);c.appendChild(b);c.appendChild(h('div','qpct',Math.round(q.pct)+'% dari kuota '+par.name))}
+      else if(r.system==='claude'&&angAnth(d)){var aw=angAnth(d),b2=h('div','qbar'),i2=h('i',aw.used>=amb?'w':'');i2.style.width=Math.min(100,aw.used)+'%';b2.appendChild(i2);c.appendChild(b2);c.appendChild(h('div','qpct',aw.used+'% batas '+aw.label.toLowerCase()+' langganan'))}
+      else if(r.models&&r.models.length){c.appendChild(h('div','qpct',r.models.slice(0,2).map(function(m){return shortModel(m.model)+': '+ftok(m.tokens)}).join(' · ')))}
     }
-    var cost=h('div');
-    if(!r.unmeasured&&!r.error){cost.appendChild(h('div',null,r.rp?rp(r.rp):'–'));if(r.sub_tokens)cost.appendChild(h('div','s',ftok(r.sub_tokens)+' lewat langganan'))}
-    var act=h('div'),ed=h('button','btn sec','Atur');ed.onclick=function(){angForm(form,r)};act.appendChild(ed);
-    if(r.held){var rl=h('button','btn sec','Buka tahanan'),m=h('span','msg');rl.onclick=function(){if(!confirm('Buka tahanan '+r.name+' tanpa menambah kuota? Sampai periode berganti, agent ini tidak ditahan lagi.'))return;angPost('/api/anggaran/release',{pos:r.key},m)};act.appendChild(rl);act.appendChild(m)}
-    return [nm,kuota,used,cost,status,act];
-  });
-  box.appendChild(table([['Agent'],['Kuota'],['Terpakai'],['Perkiraan biaya',1],['Status'],['']],rows));
-  box.appendChild(form);
-  box.appendChild(h('p','note','Token = masukan + keluaran + baca/tulis cache, sama dengan angka di tab Agent. Perkiraan biaya memakai harga per token yang dicatat OpenClaw dan Hermes sendiri, dikali kurs di bawah. Model langganan (Claude, ChatGPT) tidak dirupiahkan. Agent CLI belum terukur. Anggota tim Flash memakai kuota Flash.'));
+    tr.appendChild(c);
+    c=h('td');
+    if(!par||r.cap){
+      if(r.unmeasured)c.appendChild(h('span','pill m','belum'));else if(r.error)c.appendChild(h('span','pill m','?'));
+      else c.appendChild(r.held?h('span','pill c','ditahan'):r.request?h('span','pill w','minta tambah'):r.pct==null?h('span','pill m','tanpa batas'):r.pct>=100?h('span','pill c','penuh'):r.pct>=amb?h('span','pill w','≥ '+amb+'%'):h('span','pill g','aman'));
+    }
+    tr.appendChild(c);
+    c=h('td');var ed=h('button','btn sec sm',r.cap?'Ubah':'Atur');ed.onclick=function(){angForm(form,r)};c.appendChild(ed);
+    if(r.held){var rl=h('button','btn sec sm','Buka tahanan'),m=h('span','msg');rl.onclick=function(){if(!confirm('Buka tahanan '+r.name+' tanpa menambah kuota? Sampai periode berganti, agent ini tidak ditahan lagi.'))return;angPost('/api/anggaran/release',{pos:r.key},m)};c.appendChild(rl);c.appendChild(m)}
+    tr.appendChild(c);tb.appendChild(tr);
+  }
+  mains.forEach(function(r){row(r,null);
+    if(r.system==='openclaw'||r.system==='hermes')subs.filter(function(x){return x.system===r.system}).forEach(function(x){row(x,r)})});
+  subs.filter(function(x){return !mains.some(function(r){return r.system===x.system})}).forEach(function(x){row(x,null)});
+  t.appendChild(tb);card.appendChild(t);
+  card.appendChild(h('div','qpct qfoot','Garis tipis di tiap bar = batas '+amb+'%. Anggota tim memakai kuota agent induknya kecuali diberi kuota sendiri; rinciannya untuk melihat siapa yang paling boros. Token = masukan + keluaran + baca/tulis cache. Rupiah = harga per token yang dicatat OpenClaw dan Hermes, dikali kurs; model langganan tidak dirupiahkan. Agent CLI belum terukur.'));
+  box.appendChild(card);box.appendChild(form);
 
-  box.appendChild(h('h2',null,'Riwayat'));
-  var ev=h('div','panel');
-  if(!d.events.length)ev.appendChild(h('p','desc','Belum ada kejadian.'));
-  d.events.slice(0,30).forEach(function(e){var r=h('div','qev'),t=h('time',null,when(e.t));r.appendChild(t);r.appendChild(document.createTextNode(e.text));ev.appendChild(r)});
-  box.appendChild(ev);
+  box.appendChild(h('h2',null,'Aturan'));
+  var ru=h('div','qrules'),hold=(d.settings.aksi||'tahan')==='tahan';
+  [['good','Di bawah '+amb+'%','Agent bekerja biasa. Pemakaian dihitung dari log sesi tiap agent, diperiksa tiap 15 menit.'],
+   ['warn','Sampai '+amb+'%','Muncul permintaan tambahan kuota untuk agent itu, dengan usulan jumlah. Anda dapat kabar Telegram. Agent tetap bekerja.'],
+   ['crit','Sampai 100%',hold?'Tugas baru ditahan (seperti tombol rem): tugas terjadwal dimatikan sementara dan kiriman Papan Tugas disimpan dulu. Lanjut lagi setelah Anda setujui tambahan atau periode berganti.':'Anda hanya diberi tahu; agent tetap bekerja. (Bisa diubah per agent.)']
+  ].forEach(function(x){var c=h('div','card');c.appendChild(h('h3',x[0],x[1]));c.appendChild(h('p',null,x[2]));ru.appendChild(c)});
+  box.appendChild(ru);
+  box.appendChild(h('p','qpct','Saat agent otomatis pindah ke model cadangan, Anda juga diberi kabar (lihat Riwayat).'));
 
   box.appendChild(h('h2',null,'Pengaturan'));
-  var sp=h('div','panel'),sf=h('div','qform');
-  var k1=h('div');k1.appendChild(h('label',null,'Kurs (Rp per dolar)'));var ku=h('input');ku.type='number';ku.min='1000';ku.step='100';ku.value=String(d.settings.kurs);k1.appendChild(ku);sf.appendChild(k1);
-  var k2=h('div');k2.appendChild(h('label',null,'Ambang tanya (%)'));var am=h('input');am.type='number';am.min='50';am.max='95';am.value=String(amb);k2.appendChild(am);sf.appendChild(k2);
-  var sv=h('button','btn','Simpan'),sm=h('span','msg');sv.onclick=function(){angPost('/api/anggaran/settings',{kurs:parseFloat(ku.value),ambang:parseInt(am.value,10)},sm)};
-  sf.appendChild(sv);sf.appendChild(sm);sp.appendChild(sf);box.appendChild(sp);
+  var sp=h('div','card qset');
+  function fld(lab,el){var w=h('div');w.appendChild(h('label',null,lab));w.appendChild(el);sp.appendChild(w);return el}
+  var seg=h('div','qseg');[['token','Token'],['rp','Perkiraan Rp']].forEach(function(x){var b=h('button',ANG_UNIT===x[0]?'on':null,x[1]);b.type='button';
+    b.onclick=function(){ANG_UNIT=x[0];try{localStorage.setItem('angUnit',x[0])}catch(e){}angDraw(box,d)};seg.appendChild(b)});
+  fld('Satuan tampilan',seg);
+  function sel(opts,v){var s=h('select');opts.forEach(function(o){var op=h('option',null,o[1]);op.value=o[0];s.appendChild(op)});s.value=v;return s}
+  var pe=fld('Periode bawaan',sel([['hari','Per hari'],['minggu','Per minggu'],['bulan','Per bulan']],dper));
+  var am=h('input');am.type='number';am.min='50';am.max='95';am.value=String(amb);fld('Ambang tanya (%)',am);
+  var ac=fld('Di 100%',sel([['tahan','Tahan tugas baru'],['kabar','Hanya beri tahu']],d.settings.aksi||'tahan'));
+  var ku=h('input');ku.type='number';ku.min='1000';ku.step='100';ku.value=String(d.settings.kurs);fld('Kurs (Rp per dolar)',ku);
+  var sv=h('button','btn','Simpan'),sm=h('span','msg'),sw=h('div');
+  sv.onclick=function(){angPost('/api/anggaran/settings',{kurs:parseFloat(ku.value),ambang:parseInt(am.value,10),periode:pe.value,aksi:ac.value},sm)};
+  sw.appendChild(sv);sw.appendChild(sm);sp.appendChild(sw);box.appendChild(sp);
+  box.appendChild(h('p','qpct','Periode bawaan dan "Di 100%" berlaku untuk agent yang belum diatur sendiri. Satuan tampilan hanya mengubah tampilan di layar ini.'));
+
+  box.appendChild(h('h2',null,'Batas dari penyedia (informasi)'));
+  box.appendChild(h('p','desc','Batas langganan di luar kendali dashboard. Ditampilkan supaya kelihatan sebelum agent berhenti sendiri.'));
+  var pv=h('div','qprov');
+  (d.providers||[]).forEach(function(p){var c=h('div','card');c.appendChild(h('b',null,p.name));
+    p.windows.forEach(function(w){var b=h('div','qbar'),i=h('i',w.used>=90?'c':w.used>=amb?'w':'');i.style.width=Math.min(100,w.used)+'%';b.appendChild(i);b.style.marginTop='10px';c.appendChild(b);
+      var rs=w.reset?' · reset '+when(w.reset):w.reset_text?' · reset '+w.reset_text:'';
+      c.appendChild(h('div','qpct'+(w.used>=90?' crit':w.used>=amb?' warn':''),w.label+': '+w.used+'% terpakai'+rs))});
+    c.appendChild(h('div','qpct qmut',p.via));pv.appendChild(c)});
+  if(!(d.providers||[]).length){var c0=h('div','card');c0.appendChild(h('b',null,'Langganan'));c0.appendChild(h('p','desc','Batas langganan belum terbaca. Coba Hitung ulang.'));pv.appendChild(c0)}
+  var cf=h('div','card');cf.appendChild(h('b',null,'Model gratis'));cf.appendChild(h('p','desc','OpenCode Zen, NVIDIA NIM, Groq, OpenRouter gratis: batas per menit atau per hari, tidak dihitung ke rupiah.'));pv.appendChild(cf);
+  box.appendChild(pv);
+
+  box.appendChild(h('h2',null,'Riwayat'));
+  var ev=h('div','card');
+  if(!d.events.length)ev.appendChild(h('p','desc','Belum ada kejadian.'));
+  d.events.slice(0,30).forEach(function(e){var r=h('div','qev'),tm=h('time',null,when(e.t));r.appendChild(tm);r.appendChild(document.createTextNode(e.text));ev.appendChild(r)});
+  box.appendChild(ev);
 
   var foot=h('div','bar'),rf=h('button','btn sec','Hitung ulang');
   rf.onclick=function(){rf.disabled=true;rf.textContent='Menghitung…';angView(true)};

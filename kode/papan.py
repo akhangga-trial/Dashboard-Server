@@ -949,7 +949,13 @@ def a_attach(ws, req):
     user = WS[req.get("_actor") or ws]["user"]
     files = [copy_from_agent(t, user, p, by_of(ws, req)) for p in paths]
     if req.get("_by"):
-        tell_agent(t, "%s melampirkan: %s (unduh dari dashboard)" % (req["_by"], ", ".join(f["name"] for f in files)))
+        # Lampiran dari agent lain: taruh salinannya juga di home agent pemilik tiket.
+        got = []
+        for f in files:
+            at = copy_to_agent(t, os.path.join(ticket_dir(t["id"]), f["name"]), f["name"])
+            f["local"] = at or ""
+            got.append(at or "%s (hanya di dashboard)" % f["name"])
+        tell_agent(t, "%s melampirkan: %s" % (req["_by"], ", ".join(got)))
     return {"files": files}
 
 
