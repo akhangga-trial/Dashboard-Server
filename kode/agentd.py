@@ -256,6 +256,7 @@ def discover():
             "model": a.get("model") or "",
             "channel": "Telegram" if a.get("bindings") else "Hanya dashboard",
             "main": bool(a.get("isDefault")),
+            "workspace": ws,
             "paths": {n: os.path.join(ws, n) for n in files},
         })
     # Hermes: profil bawaan + profil tambahan. Dilewati bila Hermes belum dipasang.
@@ -5041,6 +5042,8 @@ def agents_for_ws():
     """Runtime yang bisa diberi ruang kerja papan (untuk menu Pengaturan)."""
     ags = get_agents()
     out = {"openclaw": [a["id"] for a in ags if a["system"] == "openclaw"],
+           "oc_dirs": {a["id"]: a.get("workspace") or "" for a in ags if a["system"] == "openclaw"},
+           "oc_main": next((a["id"] for a in ags if a["system"] == "openclaw" and a["main"]), ""),
            "hermes": any(a["system"] == "hermes" for a in ags), "claude": False}
     try:
         pwd.getpwnam(CLAUDE_USER)

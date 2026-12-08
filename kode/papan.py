@@ -273,9 +273,12 @@ def v_ruang(wsid, c, agents):
     if sysn in ("hermes", "claude") and not agents.get(sysn):
         raise Err("%s belum terpasang" % RUNTIME[sysn])
     for k, o in CFG["ruang"].items():
-        if k != wsid and o["system"] == sysn:
-            raise Err("%s sudah dipakai ruang kerja %s. Untuk sekarang satu runtime hanya bisa punya satu ruang "
-                      "kerja, karena papan mengenali agent dari user Linux-nya." % (RUNTIME[sysn], o["label"]))
+        if k == wsid or o["system"] != sysn:
+            continue
+        if sysn != "openclaw":
+            raise Err("%s sudah dipakai ruang kerja %s; satu ruang kerja per %s" % (RUNTIME[sysn], o["label"], RUNTIME[sysn]))
+        if o.get("agent") == c.get("agent"):
+            raise Err("agent OpenClaw %s sudah dipakai ruang kerja %s" % (c.get("agent"), o["label"]))
     pre = str(c.get("prefix") or "").upper()
     if not re.match(r"^[A-Z]$", pre):
         raise Err("awalan tiket harus satu huruf")
@@ -1252,12 +1255,35 @@ DASH_OPS.update({"struktur": op_struktur, "struktur_set": op_struktur_set})
 
 
 # ---------------------------------------------------------------- operasi agent
-def agent_ws(uid):
+def agent_ws(uid, pid=None):
+    """Ruang kerja pemanggil. User Linux menentukan runtime-nya; bila satu runtime punya beberapa
+    ruang kerja (beberapa agent OpenClaw), folder kerja proses pemanggil (dibaca kernel lewat
+    /proc/<pid>/cwd, tidak bisa diisi sendiri lewat permintaan) menentukan agent-nya."""
     name = pwd.getpwuid(uid).pw_name
-    for k, w in WS.items():
-        if w["user"] == name:
+    cands = [k for k, w in WS.items() if w["user"] == name]
+    if not cands:
+        raise Err("user ini tidak punya ruang kerja di papan")
+    if len(cands) == 1:
+        return cands[0]
+    info = AGENTS_FOR_WS() if AGENTS_FOR_WS else {}
+    dirs = info.get("oc_dirs") or {}
+    cwd = ""
+    if pid:
+        try:
+            cwd = os.readlink("/proc/%d/cwd" % pid)
+        except OSError:
+            cwd = ""
+    best, blen = None, -1
+    for k in cands:
+        d = dirs.get(WS[k].get("agent") or "", "")
+        if d and (cwd == d or cwd.startswith(d.rstrip("/") + "/")) and len(d) > blen:
+            best, blen = k, len(d)
+    if best:
+        return best
+    for k in cands:  # tidak dikenali: ruang kerja agent utama runtime itu
+        if WS[k].get("agent") and WS[k]["agent"] == info.get("oc_main"):
             return k
-    raise Err("user ini tidak punya ruang kerja di papan")
+    return cands[0]
 
 
 def by_of(ws, req):
@@ -1460,13 +1486,13 @@ class AgentHandler(socketserver.StreamRequestHandler):
     def handle(self):
         try:
             cred = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-            _pid, uid, _gid = struct.unpack("3i", cred)
+            pid, uid, _gid = struct.unpack("3i", cred)
             raw = self.rfile.read(256 * 1024)
             req = json.loads(raw.decode("utf-8"))
             fn = AGENT_OPS.get(req.get("op"))
             if not fn:
                 raise Err("perintah tidak dikenal")
-            ws = agent_ws(uid)
+            ws = agent_ws(uid, pid)
             for k in ("_by", "_actor"):
                 req.pop(k, None)
             target = req.get("ws") or ws

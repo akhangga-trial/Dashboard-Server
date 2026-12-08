@@ -2772,9 +2772,9 @@ function setAlurEditor(main){
   if(rt.hermes)opts.push(['hermes:','Hermes']);if(rt.claude)opts.push(['claude:','Claude Code (koordinator)']);
   var cur=e.system?e.system+':'+(e.system==='openclaw'?e.agent:''):'';
   if(cur&&!opts.some(function(o){return o[0]===cur}))opts.push([cur,cur.replace(':',' · ')+' (tidak ditemukan)']);
-  opts.forEach(function(o){if(!o[0])return;var s=o[0].split(':')[0];if(c.ruang.some(function(r){return r.system===s&&r.id!==e.id})&&o[0]!==cur){o[1]+=' (sudah dipakai)';o[2]=1}});
+  opts.forEach(function(o){if(!o[0])return;var s=o[0].split(':')[0];if(c.ruang.some(function(r){return r.system===s&&r.id!==e.id&&(s!=='openclaw'||'openclaw:'+r.agent===o[0])})&&o[0]!==cur){o[1]+=' (sudah dipakai)';o[2]=1}});
   var rs=sSel(opts,cur);rs.onchange=function(){var p=rs.value.split(':');e.system=p[0];e.agent=p[0]==='openclaw'?p[1]:null;dirty()};
-  card.appendChild(sField('Dikerjakan oleh',rs,'satu runtime satu ruang kerja'));
+  card.appendChild(sField('Dikerjakan oleh',rs,'satu agent satu ruang kerja'));
   var mn=sInput(e.main);mn.oninput=function(){e.main=mn.value;dirty()};card.appendChild(sField('Nama agent utama',mn));
   var tm=sInput(e.team);tm.placeholder='mis. Ari, Cory, Edi';tm.oninput=function(){e.team=tm.value;dirty();steps()};card.appendChild(sField('Anggota tim (pelaksana langkah)',tm));
   var lb=sInput(e.orgs.join(', '));lb.oninput=function(){e.orgs=lb.value.split(',').map(function(x){return x.trim()}).filter(Boolean);dirty()};
