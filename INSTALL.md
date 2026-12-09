@@ -257,7 +257,10 @@ Anda tidak memakai Claude Code.
 
 ## 9. Terminal Claude (opsional)
 
-Menu samping punya tautan **Terminal Claude**. Tautan ini membuka sesi tmux `telegram` milik user `claude` di browser.
+Menu samping punya tautan **Terminal Claude**. Tautan ini membuka terminal biasa milik user `claude` di browser (sesi tmux `term`, dipakai bersama oleh semua tab). Di terminal itu:
+
+- `claude` memulai sesi Claude Code baru, terpisah dari sesi Telegram. Plugin Telegram dimatikan untuk sesi ini, karena bot Telegram hanya boleh punya satu penerima dan sesi baru dengan plugin itu akan mengambil alih bot.
+- `telegram` berpindah ke sesi tmux `telegram` yang melayani Telegram. Untuk kembali, tekan Ctrl-b lalu s dan pilih `term`.
 Halamannya punya login kedua: akun, password, dan kode autentikator sendiri. Hanya akun yang didaftarkan
 root yang bisa masuk.
 
@@ -338,7 +341,7 @@ rm -rf /opt/server-dash /etc/server-dash /var/lib/server-dash /var/lib/server-da
 rm /usr/local/sbin/server-dash-passwd /usr/local/sbin/server-dash-2fa
 ufw delete allow 8443/tcp
 # bila Terminal Claude dipasang:
-systemctl disable --now claude-term; rm /etc/systemd/system/claude-term.service /usr/local/sbin/claude-term-user
+systemctl disable --now claude-term; rm -r /etc/systemd/system/claude-term.service /usr/local/sbin/claude-term-user /usr/local/lib/claude-term
 userdel srvdash
 ```
 
