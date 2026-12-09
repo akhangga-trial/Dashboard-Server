@@ -281,6 +281,22 @@ Untuk akun lain:
 Kalau user atau nama sesi tmux Anda berbeda, jalankan dengan `CLAUDE_USER=...` dan ubah `tmux attach -t telegram` di
 skrip.
 
+## 9b. Terminal SSH (opsional)
+
+Menu samping juga punya tautan **Terminal SSH**. Tautan ini membuka `login as:` di browser, lalu
+SSH ke server ini sendiri (127.0.0.1). Anda masuk sebagai user mana pun yang boleh SSH, dengan
+password user itu, persis seperti dari PuTTY. Tiap tab punya sambungan sendiri; sesi putus bila tab
+ditutup (jalankan `tmux` di dalamnya bila perlu).
+
+```bash
+sudo bash kode/ssh-term-setup.sh
+```
+
+ttyd berjalan sebagai user sementara tanpa hak apa pun dan hanya mendengar di soket Unix
+`/run/ssh-term/ttyd.sock`, yang hanya bisa dicapai layanan web dashboard. Tautan ini juga butuh
+login dashboard dengan kode HP. Bila SSH masih mengizinkan login root dengan password, matikan
+(`PermitRootLogin prohibit-password`) dan masuk sebagai user biasa lalu `sudo`.
+
 ## 10. Memperbarui dashboard
 
 ```bash
@@ -342,6 +358,8 @@ rm /usr/local/sbin/server-dash-passwd /usr/local/sbin/server-dash-2fa
 ufw delete allow 8443/tcp
 # bila Terminal Claude dipasang:
 systemctl disable --now claude-term; rm -r /etc/systemd/system/claude-term.service /usr/local/sbin/claude-term-user /usr/local/lib/claude-term
+# bila Terminal SSH dipasang:
+systemctl disable --now ssh-term; rm -r /etc/systemd/system/ssh-term.service /usr/local/lib/ssh-term
 userdel srvdash
 ```
 

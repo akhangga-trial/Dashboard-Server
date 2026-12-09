@@ -42,7 +42,7 @@ OpenCode, dan Antigravity. Tiap agent:
 
 Semua disimpan di `/var/lib/server-dash/pengaturan.json`. Kode hanya berisi contoh netral; pemasangan baru dimulai dengan ruang kerja contoh untuk OpenClaw, Hermes, dan Claude.
 
-**Terminal Claude** (opsional) membuka terminal server di browser, di balik login kedua. Perintah `claude` di sana memulai sesi Claude Code baru, terpisah dari sesi Telegram.
+**Terminal Claude** (opsional) membuka terminal server di browser, di balik login kedua. Perintah `claude` di sana memulai sesi Claude Code baru, terpisah dari sesi Telegram. **Terminal SSH** (opsional) membuka login SSH ke server ini di browser, jadi Anda bisa masuk sebagai user mana pun dengan password user itu.
 Login kedua ini memakai akun, password, dan kode autentikator yang terpisah dari login dashboard.
 
 Hanya memakai pustaka standar Python 3. Tidak ada dependensi pihak ketiga.
@@ -74,6 +74,7 @@ itu, jadi pasang `index.html` lewat `install.sh`, bukan dengan menyalinnya langs
 | `papan-cli.py` | Perintah `papan` untuk agent, lewat soket `/run/server-dash-ctl/papan.sock`. |
 | `claude-term-setup.sh` | Pemasang Terminal Claude: ttyd di soket Unix yang membuka terminal user claude (tmux `term`). |
 | `claude-term-user.py` | Perintah `claude-term-user` untuk menambah, menghapus, dan melihat akun Terminal Claude. |
+| `ssh-term-setup.sh` | Pemasang Terminal SSH: ttyd di soket Unix yang membuka `login as:` lalu SSH ke server ini sendiri. |
 | `index.html`, `login.html` | Antarmuka web. |
 | `setpass.py`, `set2fa.py` | Perintah untuk memasang password dan kode autentikator dari terminal. |
 | `install.sh` | Pemasang. Aman dijalankan ulang. |

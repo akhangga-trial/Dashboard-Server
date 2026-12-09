@@ -57,6 +57,10 @@ PROXIES = {
     "/claude-term": {"unix": os.environ.get("SD_TERM_SOCK", "/run/claude-term/ttyd.sock"),
                      "strip": False, "name": "Terminal Claude", "unit": "claude-term",
                      "frame": None, "term": True},
+    # Terminal SSH (ttyd -> "login as:" -> ssh 127.0.0.1). Tanpa login kedua: SSH sendiri
+    # yang meminta user dan password.
+    "/ssh-term": {"unix": os.environ.get("SD_SSH_TERM_SOCK", "/run/ssh-term/ttyd.sock"),
+                  "strip": False, "name": "Terminal SSH", "unit": "ssh-term", "frame": None},
 }
 # Login kedua untuk Terminal Claude: akun terdaftar (nama, password, kode autentikator sendiri),
 # dibuat root dengan `claude-term-user add NAMA`. Sesi terminal terikat ke sesi dashboard.
