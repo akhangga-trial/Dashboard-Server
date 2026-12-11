@@ -51,6 +51,10 @@ dipakai sebagai ruang kerja Papan Tugas. Model, MCP, skill, dan membuat atau men
 skrip unit, tidak dari dashboard. **Modul** (opsional): tambahan tampilan dan operasi dari repo lain, dipasang
 pemilik sebagai root. Lihat INSTALL.md bagian 9c.
 
+**Gateway tersambung** (opsional): Hermes atau OpenClaw yang sudah terpasang di user lain atau di server lain
+disambungkan cukup dengan alamat dan token, tanpa dipindah. Agent-nya tampil di menu Agent dengan chat, dan untuk
+OpenClaw juga kartu peran serta berkas aturannya. Lihat INSTALL.md bagian 9d.
+
 Hanya memakai pustaka standar Python 3. Tidak ada dependensi pihak ketiga.
 
 ## Memasang

@@ -744,6 +744,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply(dict({"op": path[5:]}, **swr_flags(q)))
             return
+        if path == "/api/gateway":
+            if self.need_ctl():
+                self.ctl_reply({"op": "gw_list"})
+            return
         if path == "/api/agent-cli":
             if self.need_ctl():
                 self.ctl_reply({"op": "agent_cli"})
@@ -810,6 +814,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/login/input": "login_input", "/api/login/callback": "login_callback",
                    "/api/login/cancel": "login_cancel", "/api/mcp/add": "mcp_add", "/api/mcp/login": "mcp_login",
                    "/api/modul": "modul_post",
+                   "/api/gateway/save": "gw_save", "/api/gateway/remove": "gw_remove",
+                   "/api/gateway/test": "gw_test",
                    "/api/papan/new": "papan_new", "/api/papan/decide": "papan_decide",
                    "/api/papan/note": "papan_note", "/api/papan/archive": "papan_archive",
                    "/api/agent-rt/restart": "agent_rt_restart",

@@ -785,7 +785,7 @@ $('ocLink').onclick=function(){
   }).catch(function(e){if(w)w.close();m.textContent=emsg(e)});
 };
 
-function roleOf(a){return a.main?'Agent utama':a.unit_main?'Agent utama unit':'Sub-agent'}
+function roleOf(a){return a.main?'Agent utama':a.unit_main?'Agent utama unit':a.remote?(a.remote_main?'Agent utama gateway':'Agent gateway'):'Sub-agent'}
 function agentList(){
   var box=$('vAgents');box.textContent='';box.appendChild(h('p','note','Memuat daftar agent…'));
   api('/api/agents').then(function(d){
@@ -1313,11 +1313,18 @@ function agentDetail(a){
     }
 
     body.appendChild(h('h2',null,'Model'));
-    if(d.unit)body.appendChild(h('p','note','Model '+d.name+': '+(d.model||'bawaan unit')+'. Model, MCP, dan skill agent unit '+d.unit_label+' diatur lewat skrip unit, bukan dari dashboard.'));
+    if(d.remote)body.appendChild(h('p','note','Model '+d.name+': '+(d.model||'bawaan gateway')+'. Agent ini tersambung dari gateway '+d.remote_label+'; model, MCP, dan skill diatur di gateway itu sendiri, bukan dari dashboard ini.'));
+    else if(d.unit)body.appendChild(h('p','note','Model '+d.name+': '+(d.model||'bawaan unit')+'. Model, MCP, dan skill agent unit '+d.unit_label+' diatur lewat skrip unit, bukan dari dashboard.'));
     else modelPanel(d,body);
 
     body.appendChild(h('h2',null,'Pemakaian token'));
-    usagePanel(d,body);
+    if(d.remote)body.appendChild(h('p','note','Pemakaian token agent gateway tersambung belum dihitung di dashboard ini.'));
+    else usagePanel(d,body);
+    if(d.remote&&!d.card_file){
+      body.appendChild(h('h2',null,'Kartu peran dan berkas aturan'));
+      body.appendChild(h('p','note',d.system==='hermes'?'API Hermes tidak menyediakan akses ke SOUL.md dan berkas aturan. Ubah langsung di server Hermes itu.':'Agent ini belum punya AGENTS.md.'));
+      return;
+    }
 
     body.appendChild(h('h2',null,'Kartu peran'));
     var cp=h('div','panel'),inputs={},hash=d.card_hash;
@@ -1336,7 +1343,7 @@ function agentDetail(a){
       }).catch(function(e){msg.className='msg err';msg.textContent=emsg(e)}).then(function(){sv.disabled=false});
     };
     bar.appendChild(sv);bar.appendChild(msg);cp.appendChild(bar);
-    cp.appendChild(h('p','note','Kartu ditulis sebagai satu bagian di berkas '+d.card_file+' milik agent ini dan berlaku mulai percakapan berikutnya. Versi sebelumnya tersimpan dan bisa dikembalikan dari bagian Berkas aturan di bawah.'));
+    cp.appendChild(h('p','note',d.remote?'Kartu ditulis sebagai satu bagian di berkas '+d.card_file+' di gateway '+d.remote_label+' dan berlaku mulai percakapan berikutnya.':'Kartu ditulis sebagai satu bagian di berkas '+d.card_file+' milik agent ini dan berlaku mulai percakapan berikutnya. Versi sebelumnya tersimpan dan bisa dikembalikan dari bagian Berkas aturan di bawah.'));
     body.appendChild(cp);
 
     body.appendChild(h('h2',null,'Berkas aturan'));
@@ -1375,7 +1382,7 @@ function agentDetail(a){
     }
     d.files.forEach(function(n){var b=h('button',null,n);b.setAttribute('aria-pressed','false');b.onclick=function(){openFile(n)};tabs.appendChild(b)});
     fp.appendChild(tabs);fp.appendChild(ed);
-    fp.appendChild(h('p','note','Berkas ingatan agent (catatan yang ditulis agent sendiri) tidak ditampilkan di sini.'));
+    fp.appendChild(h('p','note','Berkas ingatan agent (catatan yang ditulis agent sendiri) tidak ditampilkan di sini.'+(d.remote?' Berkas ini dibaca dan disimpan langsung di gateway '+d.remote_label+'; riwayat versi tidak disimpan di dashboard ini.':'')));
     body.appendChild(fp);
     if(d.files.length)openFile(d.files.indexOf(d.card_file)>=0?d.card_file:d.files[0]);
   }).catch(function(e){body.textContent='';body.appendChild(h('p','msg err',emsg(e)))});
@@ -1832,12 +1839,72 @@ function agentSection(box,only){
 var pasangTimer=null;
 var SKILL_IDEAS=['pdf','browser','github','web search','excel','image','youtube','notion'];
 var ST_LABEL={on:'Terpasang',upd:'Ada versi baru',lock:'Sebagian',off:'Belum terpasang',bad:'Belum bisa dipasang',run:'Sedang dipasang'};
+/* Gateway tersambung: Hermes / OpenClaw yang sudah terpasang di user atau server lain, lewat alamat + token. */
+function gwSection(box){
+  box.textContent='';
+  box.appendChild(h('p','note','Sambungkan Hermes Gateway atau OpenClaw Gateway yang sudah terpasang di user lain atau di server lain, cukup dengan alamat dan token. Agent-nya muncul di menu Agent: chat bisa dipakai, dan untuk OpenClaw kartu peran serta berkas aturannya bisa diubah. Model, MCP, skill, dan log tetap diatur di gateway itu sendiri. Token disimpan hanya di server ini (dibaca root) dan tidak pernah ditampilkan lagi.'));
+  var list=h('div'),form=h('div','panel');box.appendChild(list);box.appendChild(form);
+  function load(){
+    list.textContent='';list.appendChild(h('p','note','Memuat…'));
+    api('/api/gateway').then(function(r){
+      list.textContent='';
+      if(!r.gateways.length){list.appendChild(h('p','note','Belum ada gateway tersambung.'));return}
+      r.gateways.forEach(function(g){
+        var p=h('div','panel'),top=h('div','bar');top.style.marginTop='0';
+        top.appendChild(h('strong',null,g.label));top.appendChild(h('span','tag',g.kind_label));
+        top.appendChild(h('span','pill '+(g.ok===false?'bad':g.ok?'on':'off'),g.ok===false?'Gagal':g.ok?'Tersambung':'Belum dicek'));
+        p.appendChild(top);
+        p.appendChild(h('p','note','Kode '+g.key+' · '+g.url+(g.ok?' · '+g.agents+' agent':'')+(g.error?' · '+g.error:'')));
+        var bar=h('div','bar'),tb=h('button','btn sec sm','Uji'),eb=h('button','btn sec sm','Ubah'),rb=h('button','btn sec sm','Hapus'),m=h('span','msg');
+        tb.onclick=function(){tb.disabled=true;m.className='msg';m.textContent='Menguji…';
+          api('/api/gateway/test',{key:g.key}).then(function(x){m.className='msg ok';m.textContent=x.info}).catch(function(e){m.className='msg err';m.textContent=emsg(e)}).then(function(){tb.disabled=false})};
+        eb.onclick=function(){draw(g)};
+        confirm2(rb,'Hapus','Agent dari gateway ini hilang dari dashboard. Gateway-nya sendiri tidak diubah.',m,function(){
+          api('/api/gateway/remove',{key:g.key}).then(load).catch(function(e){m.className='msg err';m.textContent=emsg(e)})});
+        bar.appendChild(tb);bar.appendChild(eb);bar.appendChild(rb);bar.appendChild(m);p.appendChild(bar);list.appendChild(p);
+      });
+    }).catch(function(e){loadErr(list,e)});
+  }
+  function fld(lbl,hint,el){var w=h('div','field'),l=h('label',null,lbl);w.appendChild(l);if(hint)w.appendChild(h('div','hint',hint));w.appendChild(el);return w}
+  function draw(g){
+    form.textContent='';
+    form.appendChild(h('h3',null,g?'Ubah '+g.label:'Sambungkan gateway'));
+    var kind=selBox([['hermes','Hermes Gateway'],['openclaw','OpenClaw Gateway']],'Jenis gateway');if(g){kind.value=g.kind;kind.disabled=true}
+    var nm=h('input');nm.maxLength=40;nm.placeholder='mis. Hermes kantor';if(g)nm.value=g.label;
+    var key=h('input');key.maxLength=16;key.placeholder='mis. kantor';if(g){key.value=g.key;key.disabled=true}
+    var url=h('input');url.placeholder='http://127.0.0.1:8642';if(g)url.value=g.url;
+    var tok=h('input');tok.type='password';tok.autocomplete='off';tok.placeholder=g?'(kosongkan bila tidak diganti)':'';
+    var how=h('div','hint');
+    function hint(){var oc=kind.value==='openclaw';
+      url.placeholder=oc?'ws://127.0.0.1:18789':'http://127.0.0.1:8642';
+      how.textContent=oc?'OpenClaw: alamat WebSocket gateway (ws:// atau wss://) dan token gateway (gateway.auth.token di openclaw.json milik gateway itu; lihat dengan: openclaw config get gateway.auth.token). Server ini butuh perintah openclaw terpasang.'
+        :'Hermes: nyalakan API server di gateway Hermes itu (platforms.api_server.enabled: true di config.yaml, kunci di API_SERVER_KEY), lalu isi alamatnya (bawaan port 8642) dan kuncinya.'}
+    kind.onchange=hint;hint();
+    form.appendChild(fld('Jenis',null,kind));form.appendChild(how);
+    form.appendChild(fld('Nama tampilan',null,nm));
+    form.appendChild(fld('Kode','huruf kecil/angka, dipakai di id agent (kode@agent)',key));
+    form.appendChild(fld('Alamat',null,url));
+    form.appendChild(fld(kind.value==='openclaw'?'Token':'Token / API key',null,tok));
+    var bar=h('div','bar'),sv=h('button','btn',g?'Uji & simpan':'Uji & sambungkan'),m=h('span','msg');
+    if(g){var cb=h('button','btn sec','Batal');cb.onclick=function(){draw(null)};bar.appendChild(sv);bar.appendChild(cb)}else bar.appendChild(sv);
+    bar.appendChild(m);form.appendChild(bar);
+    sv.onclick=function(){
+      var body={kind:kind.value,label:nm.value.trim(),key:key.value.trim().toLowerCase(),url:url.value.trim(),token:tok.value};
+      if(!g)body.new=true;
+      sv.disabled=true;m.className='msg';m.textContent='Menguji sambungan…';
+      api('/api/gateway/save',body).then(function(){tok.value='';m.className='msg ok';m.textContent='Tersambung dan tersimpan. Agent-nya muncul di menu Agent.';load();if(g)draw(null)})
+        .catch(function(e){m.className='msg err';m.textContent=emsg(e)}).then(function(){sv.disabled=false});
+    };
+  }
+  load();draw(null);
+}
 function pasangView(){
   var box=$('vPasang');box.textContent='';
   box.appendChild(h('p','note','Pasang alat yang dibutuhkan server dan agent, serta skill tambahan untuk agent. Dari sini hanya resep tetap yang bisa dijalankan, satu pemasangan dalam satu waktu. Arahkan kursor ke kotak untuk melihat keterangannya, klik untuk memasang.'));
   var th=h('h2',null,'Alat server '),cnt=h('span','muted');cnt.style.cssText='font:500 11px var(--mono);letter-spacing:.06em;text-transform:none';th.appendChild(cnt);
   var liveHome=h('div'),toolsOut=h('div'),skBox=h('div'),histBox=h('div'),agBox=h('div');
   box.appendChild(h('h2',null,'Agent'));box.appendChild(agBox);agentSection(agBox);
+  var gwBox=h('div');box.appendChild(h('h2',null,'Gateway tersambung'));box.appendChild(gwBox);gwSection(gwBox);
   box.appendChild(th);box.appendChild(liveHome);box.appendChild(toolsOut);
   box.appendChild(h('h2',null,'Skill agent'));box.appendChild(skBox);
   box.appendChild(h('h2',null,'Riwayat pemasangan'));box.appendChild(histBox);
@@ -3571,7 +3638,7 @@ function angForm(box,r){
   if(pm){if(pm[1])PP.open=pm[1];showTab('papan');return}
   var hv={'#organisasi':'org','#anggaran':'ang','#sesi':'sesi','#cron':'cron','#log':'log','#skill':'skill','#pasang':'pasang','#koneksi':'koneksi','#pengaturan':'setelan'}[location.hash];
   if(hv){showTab(hv);return}
-  var m=location.hash.match(/^#agent(?:\/([a-z]+)\/([a-z0-9_-]+))?$/);
+  var m=location.hash.match(/^#agent(?:\/([a-z]+)\/([a-z0-9_~@-]+))?$/);
   if(!m)return;
   if(m[1]==='lain'){otherAgentDetail(m[2]);return}
   if(m[1])agentDetail({system:m[1],id:m[2]});else showTab('agents');

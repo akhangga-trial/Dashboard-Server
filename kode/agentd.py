@@ -24,6 +24,26 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import installer  # noqa: E402  daftar resep pemasangan
 import papan  # noqa: E402  Papan Tugas
+try:
+    import sambung  # noqa: E402  gateway Hermes/OpenClaw tersambung lewat alamat + token
+except ImportError:  # berkas belum ikut terpasang: fitur gateway tersambung mati, sisanya tetap jalan
+    class sambung:  # noqa: N801
+        @staticmethod
+        def split(aid):
+            return None
+
+        @staticmethod
+        def all_agents(force=False):
+            return []
+
+        @staticmethod
+        def init(err):
+            pass
+
+        @staticmethod
+        def _off(req):
+            raise Err("fitur gateway tersambung belum terpasang (sambung.py)")
+        op_list = op_save = op_remove = op_test = _off
 
 SOCK = os.environ.get("SD_SOCK", "/run/server-dash-ctl/ctl.sock")
 FILEOP = "/opt/server-dash/fileop.py"
@@ -122,6 +142,8 @@ def agent_user(a):
 
 
 def agent_running(a):
+    if a.get("remote"):
+        return sambung.running(a)
     if a["system"] == "openclaw":
         i = oc_inst(a.get("unit_key") or "")
         return unit_running(i["user"], i["unit"])
@@ -178,6 +200,7 @@ class Err(Exception):
 
 
 papan.Err = Err
+sambung.init(Err)
 
 
 def unit_of(aid):
@@ -412,10 +435,14 @@ def get_agents(force=False):
     return swr(astate, discover, 60, force)
 
 
-def find(req):
+def find(req, remote=False):
     system, aid = req.get("system"), req.get("id")
     if system not in SYSTEMS or not isinstance(aid, str):
         raise Err("agent tidak dikenal")
+    if sambung.split(aid):
+        if not remote:
+            raise Err("belum tersedia untuk agent gateway tersambung")
+        return sambung.find(system, aid)
     uk, native = oc_split(aid)
     if uk is None or not ID_RE.match(native) or (uk and system != "openclaw"):
         raise Err("agent tidak dikenal")
@@ -570,11 +597,28 @@ def op_agents(req):
         t.start()
     for t in ts:
         t.join()
-    return {"agents": [public(a, c) for a, c in zip(agents, cards)]}
+    out = [public(a, c) for a, c in zip(agents, cards)]
+    try:
+        out += [sambung.public(a) for a in sambung.all_agents(bool(req.get("refresh")))]
+    except Exception as e:
+        print("galat gateway tersambung:", repr(e), flush=True)
+    return {"agents": out}
+
+
+def op_agent_remote(a):
+    d = sambung.public(a)
+    fl = sambung.files(a)
+    card_file = "AGENTS.md" if "AGENTS.md" in fl else ""
+    text, h = sambung.file_get(a, card_file) if card_file else ("", "")
+    d.update({"card": parse_card(text), "card_file": card_file, "card_hash": h, "files": fl,
+              "chat": True, "manage": False})
+    return d
 
 
 def op_agent(req):
-    a = find(req)
+    a = find(req, remote=True)
+    if a.get("remote"):
+        return op_agent_remote(a)
     s = SYSTEMS[a["system"]]
     text = read_file(agent_user(a), a["paths"][s["card"]])
     d = public(a)
@@ -612,7 +656,9 @@ def first_json(raw):
 
 
 def chat_agent(req):
-    a = find(req)
+    a = find(req, remote=True)
+    if a.get("remote"):
+        return a
     if a["system"] != "openclaw":
         raise Err("chat untuk agent ini belum tersedia")
     if not ID_RE.match(CHAT_KEY):
@@ -630,6 +676,13 @@ def msg_text(content):
 
 
 def chat_history(a):
+    if a.get("remote"):
+        try:
+            return sambung.chat_history(a, CHAT_KEY, CHAT_HISTORY, CHAT_TEXT_MAX)
+        except Err:
+            raise
+        except Exception:
+            raise Err("riwayat chat tidak bisa dibaca")
     params = json.dumps({"sessionKey": "agent:%s:%s" % (oid(a), CHAT_KEY), "limit": CHAT_HISTORY})
     try:
         with hist_lock:
@@ -663,6 +716,22 @@ def job_public(key):
 def chat_worker(a, text, key):
     t0 = time.time()
     state, err = "done", ""
+    if a.get("remote"):
+        try:
+            with send_sem:
+                sambung.chat_send(a, text, CHAT_KEY, CHAT_TIMEOUT)
+        except TimeoutError:
+            state, err = "error", "belum selesai setelah %d menit; jawabannya akan muncul di riwayat bila selesai" % (CHAT_TIMEOUT // 60)
+        except Err as e:
+            state, err = "error", str(e)[:300]
+        except Exception as e:
+            print("galat chat tersambung:", repr(e), flush=True)
+            state, err = "error", "galat di server"
+        invalidate({"chat"})
+        with jlock:
+            jobs[key] = {"state": state, "error": err, "started": t0, "ended": time.time()}
+        print("chat %s/%s: %d karakter -> %s, %d dtk" % (a["system"], a["id"], len(text), state, time.time() - t0), flush=True)
+        return
     script = ('f=$(mktemp) || exit 97; cat > "$f"; '
               'openclaw agent --agent %s --session-key %s --message-file "$f" --json --timeout %d; '
               'rc=$?; rm -f "$f"; exit $rc' % (oid(a), CHAT_KEY, CHAT_TIMEOUT))
@@ -725,27 +794,37 @@ def op_chat_send(req):
 
 
 def op_file_get(req):
-    a = find(req)
+    a = find(req, remote=True)
     name = req.get("name")
+    if a.get("remote"):
+        text, h = sambung.file_get(a, name)
+        return {"content": text, "hash": h, "versions": []}
     text = read_file(agent_user(a), file_path(a, name))
     return {"content": text, "hash": digest(text), "versions": versions(a, name)}
 
 
 def op_file_put(req):
-    a = find(req)
+    a = find(req, remote=True)
     content = req.get("content")
     if not isinstance(content, str) or not isinstance(req.get("base"), str):
         raise Err("permintaan tidak sah")
     content = content.replace("\r\n", "\n")
+    if a.get("remote"):
+        return {"hash": sambung.file_put(a, req.get("name"), content, req["base"])}
     return {"hash": save(a, req.get("name"), content, req["base"])}
 
 
 def op_card_put(req):
-    a = find(req)
+    a = find(req, remote=True)
     s = SYSTEMS[a["system"]]
     card = req.get("card")
     if not isinstance(card, dict) or not isinstance(req.get("base"), str):
         raise Err("permintaan tidak sah")
+    if a.get("remote"):
+        text, h = sambung.file_get(a, "AGENTS.md")
+        if h != req["base"]:
+            raise Err("conflict")
+        return {"hash": sambung.file_put(a, "AGENTS.md", apply_card(text, card), h)}
     text = read_file(agent_user(a), a["paths"][s["card"]])
     if digest(text) != req["base"]:
         raise Err("conflict")
@@ -5490,6 +5569,8 @@ def modul_loop():
 
 
 OPS.update({"modul": op_modul, "modul_post": op_modul_post})
+OPS.update({"gw_list": sambung.op_list, "gw_save": sambung.op_save, "gw_remove": sambung.op_remove,
+            "gw_test": sambung.op_test})
 
 
 def main():

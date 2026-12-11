@@ -20,7 +20,7 @@ install -d -o root -g root -m 700 /var/lib/server-dash/install
 install -d -o root -g srvdash -m 750 /var/lib/server-dash-papan /var/lib/server-dash-papan/files
 install -d -o srvdash -g srvdash -m 700 /var/lib/server-dash-papan/upload
 install -o root -g root -m 644 "$SRC/collector.py" "$SRC/web.py" "$SRC/agentd.py" "$SRC/fileop.py" "$SRC/installer.py" \
-  "$SRC/papan.py" "$SRC/login.html" /opt/server-dash/
+  "$SRC/papan.py" "$SRC/sambung.py" "$SRC/login.html" /opt/server-dash/
 # Perintah `papan` untuk agent (lihat papan-cli.py).
 install -o root -g root -m 755 "$SRC/papan-cli.py" /usr/local/bin/papan
 # Pemberitahuan Papan Tugas: chat Telegram pemilik (untuk bot OpenClaw) dan alamat dashboard.

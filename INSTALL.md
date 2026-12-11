@@ -329,6 +329,49 @@ kanalnya sendiri. Tombol "Hentikan semua" ikut menghentikan unit.
 
 Modul dimuat saat agentd dan layanan web mulai: restart keduanya setelah memasang atau mengubah modul.
 
+## 9d. Gateway tersambung: Hermes atau OpenClaw yang sudah ada (opsional)
+
+Punya Hermes atau OpenClaw yang sudah terpasang di user lain (misalnya user utama Anda) atau di server
+lain? Tidak perlu dipindah. Sambungkan lewat **Pemasangan › Gateway tersambung**: pilih jenis, isi nama,
+kode singkat, alamat, dan token. Dashboard menguji sambungannya sebelum menyimpan.
+
+**Hermes Gateway.** Nyalakan API server di gateway Hermes itu dengan menambahkan kunci ke `~/.hermes/.env`
+milik pemilik Hermes, lalu mulai ulang gateway-nya:
+
+```bash
+echo "API_SERVER_KEY=$(openssl rand -hex 32)" >> ~/.hermes/.env
+systemctl --user restart hermes-gateway   # sesuaikan bila gateway Hermes dijalankan dengan cara lain
+grep API_SERVER_KEY ~/.hermes/.env   # kunci ini yang diisi di dashboard
+```
+
+Alamatnya `http://127.0.0.1:8642` bila Hermes ada di server yang sama. Untuk Hermes di server lain, API
+server hanya mendengar 127.0.0.1 kecuali diatur `API_SERVER_HOST`; lebih aman sambungkan lewat
+terowongan SSH, Tailscale, atau reverse proxy HTTPS daripada membukanya ke internet.
+
+**OpenClaw Gateway.** Alamatnya alamat WebSocket gateway (`ws://127.0.0.1:18789` di server yang sama,
+`wss://...` lewat jaringan) dan tokennya `gateway.auth.token`:
+
+```bash
+openclaw config get gateway.auth.token     # dijalankan sebagai pemilik OpenClaw itu
+```
+
+Server dashboard memanggil gateway OpenClaw lewat perintah resmi `openclaw gateway call`, jadi paket
+`openclaw` harus terpasang di server dashboard (cukup paketnya, tidak perlu gatewaynya).
+
+Yang bisa dari dashboard:
+
+| | Hermes tersambung | OpenClaw tersambung |
+|---|---|---|
+| Tampil di menu Agent, status tersambung | ya | ya, semua agent di gateway itu |
+| Chat | ya (sesi "Server Dashboard") | ya |
+| Kartu peran dan berkas aturan | tidak (API Hermes tidak menyediakannya) | ya (AGENTS.md, SOUL.md, ...) |
+| Model, MCP, skill, sub-agent, log, pemakaian token | tidak | tidak |
+| Papan Tugas, Sesi, Tugas terjadwal, Anggaran | belum | belum |
+
+Token disimpan di `/var/lib/server-dash/gateways.json` (milik root, mode 600) dan tidak pernah dikirim ke
+browser. Token/API key gateway memberi kendali penuh atas agent di sana, jadi perlakukan seperti password.
+Menghapus gateway dari dashboard tidak mengubah gateway-nya.
+
 ## 10. Memperbarui dashboard
 
 ```bash
