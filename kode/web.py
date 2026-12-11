@@ -94,6 +94,38 @@ SEC_HEADERS = [
 ]
 
 
+MODUL_DIR = os.environ.get("SD_MODUL", "/opt/server-dash/modul")
+MODUL_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+
+
+def root_owned(path):
+    """Hanya berkas/folder milik root yang tidak bisa ditulis grup atau user lain yang dipercaya."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return st.st_uid == 0 and not st.st_mode & 0o022 and not os.path.islink(path)
+
+
+def modul_scripts():
+    """Gabungan modul.js semua modul terpasang, untuk disisipkan di akhir halaman (CSP hanya
+    mengizinkan skrip di dalam halaman)."""
+    if not root_owned(MODUL_DIR):
+        return b""
+    out = []
+    for name in sorted(os.listdir(MODUL_DIR)):
+        d = os.path.join(MODUL_DIR, name)
+        f = os.path.join(d, "modul.js")
+        if not MODUL_RE.match(name) or not root_owned(d) or not root_owned(f):
+            continue
+        js = read_file(f) or b""
+        if b"</script" in js.lower() or len(js) > 512 * 1024:
+            print("modul %s dilewati: modul.js tidak sah" % name, flush=True)
+            continue
+        out.append(b"<script>/* modul " + name.encode() + b" */\n" + js + b"\n</script>")
+    return b"\n".join(out)
+
+
 def read_file(path, mode="rb"):
     try:
         with open(path, mode) as f:
@@ -585,6 +617,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not self.session():
                 return self.redirect("/login")
             page = read_file(os.path.join(BASE, "index.html"))
+            if page:
+                mods = modul_scripts()
+                if mods:
+                    i = page.rfind(b"</body>")
+                    page = page[:i] + mods + b"\n" + page[i:] if i >= 0 else page + mods
             return self.send_body(200, page or b"index.html tidak ada")
         if path == "/login":
             if self.session():
@@ -657,6 +694,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/team/file":
             if self.need_ctl():
                 self.ctl_reply({"op": "team_file_get", "id": q.get("id")})
+            return
+        if path == "/api/modul":
+            if self.need_ctl():
+                self.ctl_reply({"op": "modul", "m": q.get("m"), "f": q.get("f"),
+                                "q": {k: v for k, v in q.items() if k not in ("m", "f")}})
             return
         if path == "/api/logs":
             if self.need_ctl():
@@ -767,6 +809,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/conn/custom/test": "conn_custom_test",
                    "/api/login/input": "login_input", "/api/login/callback": "login_callback",
                    "/api/login/cancel": "login_cancel", "/api/mcp/add": "mcp_add", "/api/mcp/login": "mcp_login",
+                   "/api/modul": "modul_post",
                    "/api/papan/new": "papan_new", "/api/papan/decide": "papan_decide",
                    "/api/papan/note": "papan_note", "/api/papan/archive": "papan_archive",
                    "/api/agent-rt/restart": "agent_rt_restart",

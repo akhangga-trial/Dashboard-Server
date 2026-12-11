@@ -297,6 +297,38 @@ ttyd berjalan sebagai user sementara tanpa hak apa pun dan hanya mendengar di so
 login dashboard dengan kode HP. Bila SSH masih mengizinkan login root dengan password, matikan
 (`PermitRootLogin prohibit-password`) dan masuk sebagai user biasa lalu `sudo`.
 
+## 9c. Unit OpenClaw dan modul (opsional)
+
+**Unit** adalah OpenClaw tambahan yang berjalan di user Linux sendiri, terpisah dari OpenClaw utama
+(user `openclaw`). Gunanya untuk memisahkan data, misalnya satu unit per lembaga. Skrip pemasangan
+unit (bukan bagian repo ini) menyiapkan user dan OpenClaw-nya, lalu mendaftarkannya di
+`/var/lib/server-dash/units.json`:
+
+```json
+[{"key": "yhc", "label": "YHC", "user": "yhc", "unit": "openclaw-gateway.service"}]
+```
+
+- Berkas ini harus milik root dan tidak bisa ditulis user lain; selain itu diabaikan.
+- `key`: huruf kecil dan angka, paling panjang 16. `unit`: layanan systemd user milik user unit.
+- Layanan agentd perlu izin tulis ke home user unit. Tambahkan drop-in
+  `/etc/systemd/system/server-dash-agentd.service.d/unit-<key>.conf` berisi
+  `[Service]` dan `ReadWritePaths=-/home/<user>`, lalu `systemctl daemon-reload` dan restart agentd.
+
+Di dashboard, agent unit ber-id `<key>~<id>`, misalnya `yhc~lead`. Menu Sesi dan Log punya pilihan per
+unit. Hasil tugas terjadwal agent unit tidak dikirim ke Telegram pemilik; agent unit melapor lewat
+kanalnya sendiri. Tombol "Hentikan semua" ikut menghentikan unit.
+
+**Modul** menambah tampilan dan operasi tanpa mengubah kode dashboard. Satu folder per modul di
+`/opt/server-dash/modul/<nama>/`, semua milik root dan tidak bisa ditulis user lain:
+
+- `modul.json`: `{"nama": "...", "keterangan": "..."}` (wajib).
+- `modul.js`: disisipkan di akhir halaman. Daftarkan kait dengan `SD.on(nama, fungsi)`:
+  `lampiran` (tiket, berkas, url) dan `tiket` (tiket, ruang kerja) di Papan Tugas, `org` di Organisasi.
+  Fungsi mengembalikan elemen untuk ditempel. Panggil operasi modul dengan `SD.modul(modul, op, body)`.
+- `modul.py` (opsional, berjalan sebagai root di agentd): `OPS = {"op": fungsi(req)}`, `init(sd)`, `tick()` tiap menit.
+
+Modul dimuat saat agentd dan layanan web mulai: restart keduanya setelah memasang atau mengubah modul.
+
 ## 10. Memperbarui dashboard
 
 ```bash

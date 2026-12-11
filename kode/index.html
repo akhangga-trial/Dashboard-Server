@@ -584,6 +584,13 @@ var $=function(id){return document.getElementById(id)};
 var NS='http://www.w3.org/2000/svg';
 function el(tag,attrs,text){var e=document.createElementNS(NS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;return e}
 function h(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+// Modul tambahan (dipasang pemilik di /opt/server-dash/modul, disisipkan server di akhir halaman).
+// Titik kait: 'lampiran'(tiket,berkas,url) dan 'tiket'(tiket,ruang) di Papan, 'org'() di Organisasi.
+// Fungsi kait mengembalikan elemen untuk ditempel, atau null.
+var SD={hooks:{},on:function(n,f){(SD.hooks[n]=SD.hooks[n]||[]).push(f)},
+  run:function(n){var a=[].slice.call(arguments,1),out=[];(SD.hooks[n]||[]).forEach(function(f){try{var r=f.apply(null,a);if(r)out.push(r)}catch(e){console.error('modul '+n,e)}});return out},
+  h:function(t,c,x){return h(t,c,x)},api:function(p,b){return api(p,b)},
+  modul:function(m,op,body){return body?api('/api/modul',{m:m,f:op,body:body}):api('/api/modul?m='+encodeURIComponent(m)+'&f='+encodeURIComponent(op))}};
 function bytes(b){var u=['B','KB','MB','GB','TB'],i=0;while(b>=1024&&i<u.length-1){b/=1024;i++}return (i<2?Math.round(b):b.toFixed(1)).toString().replace('.',DEC)+' '+u[i]}
 function pct(v){return v.toFixed(v<10?1:0).replace('.',DEC)+'%'}
 function dur(s){var d=Math.floor(s/86400),hh=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);if(d)return d+' hari '+hh+' jam';if(hh)return hh+' jam '+m+' mnt';return m+' mnt'}
@@ -778,6 +785,7 @@ $('ocLink').onclick=function(){
   }).catch(function(e){if(w)w.close();m.textContent=emsg(e)});
 };
 
+function roleOf(a){return a.main?'Agent utama':a.unit_main?'Agent utama unit':'Sub-agent'}
 function agentList(){
   var box=$('vAgents');box.textContent='';box.appendChild(h('p','note','Memuat daftar agent…'));
   api('/api/agents').then(function(d){
@@ -790,7 +798,7 @@ function agentList(){
       groups[g].forEach(function(a){
         var b=h('button','card agent');
         var top=h('div','top');top.appendChild(h('span','nm',(a.emoji?a.emoji+' ':'')+a.name));top.appendChild(statePill(a.running));b.appendChild(top);
-        var tags=h('div');tags.appendChild(h('span','tag',a.main?'Agent utama':'Sub-agent'));tags.appendChild(h('span','tag',a.channel));b.appendChild(tags);
+        var tags=h('div');tags.appendChild(h('span','tag',roleOf(a)));tags.appendChild(h('span','tag',a.channel));b.appendChild(tags);
         b.appendChild(h('div','tg',a.tugas||'Kartu peran belum diisi.'));
         b.onclick=function(){agentDetail(a)};
         grid.appendChild(b);
@@ -854,7 +862,7 @@ function usageSummary(box){
       }
       var rows=u.agents.map(function(a){
         var nm=h('div');nm.appendChild(h('div','name',a.name));
-        nm.appendChild(h('div','s',a.system_label+' · '+(a.main?'Agent utama':'Sub-agent')));
+        nm.appendChild(h('div','s',a.system_label+' · '+roleOf(a)));
         if(a.error)return [nm,shortModel(a.model),'tidak terbaca','','',''];
         var tot=h('div');tot.appendChild(h('div',null,ftok(a.total)));
         a.models.forEach(function(m){tot.appendChild(h('div','s',shortModel(m.model)+': '+ftok(m.total)))});
@@ -1038,7 +1046,7 @@ function workPanel(box){
   bar.appendChild(stop);bar.appendChild(msg);p.appendChild(ck);p.appendChild(bar);
   p.appendChild(h('p','note','Menghentikan OpenClaw membatalkan giliran yang sedang berjalan dan antreannya; agent tetap hidup dan bisa diajak bicara lagi. Jeda Hermes tidak membunuh giliran yang sudah berjalan, hanya menahan yang baru.'));
   function li(r){
-    var x=h('li');x.appendChild(h('div',null,r.agent+' · '+r.kind+(r.label?': '+r.label:'')));
+    var x=h('li');x.appendChild(h('div',null,r.agent+(r.unit_label?' (unit '+r.unit_label+')':'')+' · '+r.kind+(r.label?': '+r.label:'')));
     x.appendChild(h('div','s',(r.active?'Sedang berjalan':'Selesai'+(r.status&&r.status!=='done'?' ('+r.status+')':''))+(r.updated?' · '+dateStr(r.updated):'')));return x;
   }
   function draw(w){
@@ -1294,7 +1302,7 @@ function agentDetail(a){
   api('/api/agent?'+qs(a)).then(function(d){
     body.textContent='';
     var head=h('div','dhead');head.appendChild(h('h3',null,(d.emoji?d.emoji+' ':'')+d.name));head.appendChild(statePill(d.running));body.appendChild(head);
-    var tags=h('div');[d.system_label,d.main?'Agent utama':'Sub-agent',d.channel,d.model].forEach(function(t){if(t)tags.appendChild(h('span','tag',t))});body.appendChild(tags);
+    var tags=h('div');[d.system_label,roleOf(d),d.channel,d.model].forEach(function(t){if(t)tags.appendChild(h('span','tag',t))});body.appendChild(tags);
 
     body.appendChild(h('h2',null,'Chat'));
     chatPanel(d,body);
@@ -1305,7 +1313,8 @@ function agentDetail(a){
     }
 
     body.appendChild(h('h2',null,'Model'));
-    modelPanel(d,body);
+    if(d.unit)body.appendChild(h('p','note','Model '+d.name+': '+(d.model||'bawaan unit')+'. Model, MCP, dan skill agent unit '+d.unit_label+' diatur lewat skrip unit, bukan dari dashboard.'));
+    else modelPanel(d,body);
 
     body.appendChild(h('h2',null,'Pemakaian token'));
     usagePanel(d,body);
@@ -1388,10 +1397,15 @@ function confirm2(btn,label,warn,msg,go){
   };
 }
 
+// Sistem + unit: OpenClaw pusat, tiap unit OpenClaw (mis. YHC), Hermes.
+function sysName(x){return x.system==='openclaw'?(x.unit_label?'OpenClaw · unit '+x.unit_label:'OpenClaw'):'Hermes'}
+function sysUnits(sel,rows){var have={};[].forEach.call(sel.options,function(o){have[o.value]=1});
+  rows.forEach(function(x){if(x.unit_label&&!have['u:'+x.unit_label]){have['u:'+x.unit_label]=1;var o=h('option',null,'Unit '+x.unit_label);o.value='u:'+x.unit_label;sel.appendChild(o)}})}
+function sysMatch(v,x){return !v||(v.slice(0,2)==='u:'?x.unit_label===v.slice(2):x.system===v&&!x.unit_label)}
 function sesiView(){
   var box=$('vSesi');box.textContent='';
   box.appendChild(h('p','note','Sesi percakapan OpenClaw dan Hermes, yang terbaru di atas. Mengarsipkan hanya menyembunyikan sesi dari daftar aktif; isinya tidak dihapus dan bisa dikembalikan. Percakapan utama agent OpenClaw serta percakapan Telegram '+AN.h+' yang sedang dipakai dilindungi.'));
-  var fb=h('div','bar filters'),sys=selBox([['','Semua sistem'],['openclaw','OpenClaw'],['hermes','Hermes']],'Sistem'),qs_=searchBox('Cari agent, jenis, judul…');
+  var fb=h('div','bar filters'),sys=selBox([['','Semua sistem'],['openclaw','OpenClaw pusat'],['hermes','Hermes']],'Sistem'),qs_=searchBox('Cari agent, jenis, judul…');
   var ca=chkBox('Tampilkan yang diarsipkan'),rl=h('button','btn sec','Muat ulang');
   [sys,qs_,ca[0],rl].forEach(function(x){fb.appendChild(x)});box.appendChild(fb);
   var out=h('div');box.appendChild(out);
@@ -1399,12 +1413,13 @@ function sesiView(){
   function draw(){
     out.textContent='';errs(out,data.errors);
     var q=qs_.value.trim().toLowerCase();
-    var rows=data.sessions.filter(function(x){return (!sys.value||x.system===sys.value)&&(ca[1].checked||!x.archived)&&has(x.agent+' '+x.kind+' '+x.title,q)});
+    sysUnits(sys,data.sessions);
+    var rows=data.sessions.filter(function(x){return sysMatch(sys.value,x)&&(ca[1].checked||!x.archived)&&has(x.agent+' '+x.kind+' '+x.title,q)});
     var nArch=data.sessions.filter(function(x){return x.archived}).length;
     out.appendChild(h('p','note',rows.length+' sesi ditampilkan'+(nArch?' · '+nArch+' diarsipkan'+(ca[1].checked?'':' (tersembunyi)'):'')+'.'));
     if(!rows.length)return;
     out.appendChild(table([['Agent'],['Jenis'],['Judul'],['Terakhir aktif'],['Ukuran',1],['']],rows.map(function(x){
-      var ag=h('div');ag.appendChild(h('div','name',x.agent));ag.appendChild(h('div','s',x.system==='openclaw'?'OpenClaw':'Hermes'));
+      var ag=h('div');ag.appendChild(h('div','name',x.agent));ag.appendChild(h('div','s',sysName(x)));
       var ti=h('div',null,x.title||'—');if(x.archived)ti.appendChild(h('div','s','Diarsipkan'));
       var act=h('div');
       if(x.protected&&!x.archived){var p=h('span','pill lock','Dilindungi');p.title=x.why;act.appendChild(p)}
@@ -1446,7 +1461,7 @@ function cronView(){
     var p=h('div','panel');form.appendChild(p);
     p.appendChild(h('div','sub3',j?'Ubah tugas: '+j.name:'Tugas baru'));
     var fa=h('div','field'),la=h('label',null,'Agent'),ag=h('select');ag.id='ja';la.htmlFor='ja';
-    data.agents.forEach(function(a){var o=h('option',null,a.name+' ('+(a.system==='openclaw'?'OpenClaw':'Hermes')+')');o.value=a.system+'/'+a.id;ag.appendChild(o)});
+    data.agents.forEach(function(a){var o=h('option',null,a.name+' ('+sysName(a)+')');o.value=a.system+'/'+a.id;ag.appendChild(o)});
     if(j){ag.value=j.system+'/'+j.agent_id;ag.disabled=true}
     fa.appendChild(la);fa.appendChild(ag);if(j)fa.appendChild(h('div','hint','Agent tugas yang sudah ada tidak bisa diganti.'));p.appendChild(fa);
     var fn=h('div','field'),ln=h('label',null,'Nama'),nm=h('input');nm.type='text';nm.id='jn';nm.maxLength=80;ln.htmlFor='jn';nm.value=j?j.name:'';
@@ -1506,8 +1521,11 @@ function cronView(){
       data=d;if(!out.isConnected)return;out.textContent='';
       if(okMsg)out.appendChild(h('p','msg ok',okMsg));
       errs(out,d.errors);
-      [['openclaw','OpenClaw'],['hermes','Hermes']].forEach(function(g){
-        var js=d.jobs.filter(function(j){return j.system===g[0]});
+      var gs=[['openclaw','OpenClaw']],seen={};
+      d.jobs.concat(d.agents||[]).forEach(function(j){if(j.unit_label&&!seen[j.unit_label]){seen[j.unit_label]=1;gs.push(['u:'+j.unit_label,'OpenClaw · unit '+j.unit_label])}});
+      gs.push(['hermes','Hermes']);
+      gs.forEach(function(g){
+        var js=d.jobs.filter(function(j){return sysMatch(g[0],j)});
         out.appendChild(h('h2',null,g[1]+' · '+js.length+' tugas'));
         if(!js.length)out.appendChild(h('p','note','Belum ada tugas terjadwal.'));
         js.forEach(function(j){out.appendChild(card(j))});
@@ -1526,7 +1544,12 @@ function logView(){
   var lv=selBox([['debug','Semua tingkat'],['info','Info ke atas'],['warn','Peringatan dan galat'],['error','Galat saja']],'Tingkat');lv.value='info';
   var n=selBox([['100','100 baris'],['200','200 baris'],['500','500 baris'],['1000','1000 baris']],'Jumlah baris');n.value='200';
   var qs_=searchBox('Saring teks…'),au=chkBox('Perbarui tiap 10 detik'),rl=h('button','btn sec','Muat ulang');
-  try{var saved=localStorage.getItem('sd_log_src');if(saved)src.value=saved}catch(e){}
+  var saved=null;try{saved=localStorage.getItem('sd_log_src');if(saved)src.value=saved}catch(e){}
+  // Sumber log unit OpenClaw ("openclaw~yhc") baru diketahui dari jawaban server.
+  function syncSrc(d){var have={};[].forEach.call(src.options,function(o){have[o.value]=1});
+    (d.sources||[]).forEach(function(x){if(!have[x.id]){var o=h('option',null,x.name);o.value=x.id;src.appendChild(o)}});
+    if(saved&&src.value!==saved&&have[saved]==null&&[].some.call(src.options,function(o){return o.value===saved})){src.value=saved;saved=null;load();return true}
+    saved=null}
   [src,lv,n,qs_,au[0],rl].forEach(function(x){fb.appendChild(x)});box.appendChild(fb);
   var info=h('p','note');box.appendChild(info);
   var lb=h('div','logbox');lb.setAttribute('role','log');box.appendChild(lb);
@@ -1547,7 +1570,7 @@ function logView(){
     clearTimeout(logTimer);
     var u='/api/logs?src='+encodeURIComponent(src.value)+'&n='+n.value;
     (auto?api(addq(u,'fresh=1')).then(function(d){data=d;if(lb.isConnected)draw()})
-     :swrGet(u,function(d){data=d;if(lb.isConnected)draw()},ev===true||(ev&&ev.target===rl)))
+     :swrGet(u,function(d){if(syncSrc(d))return;data=d;if(lb.isConnected)draw()},ev===true||(ev&&ev.target===rl)))
     .catch(function(e){info.textContent='';lb.textContent='';lb.appendChild(h('p','msg err',emsg(e)))})
     .then(function(){if(au[1].checked&&lb.isConnected&&!$('vLog').hidden)logTimer=setTimeout(function(){load(null,true)},10000)});
   }
@@ -2640,6 +2663,7 @@ function pDetail(t){
     li.appendChild(h('b',null,i<t.step||t.status==='selesai'?'✓':String(i+1)));li.appendChild(h('span',null,f[0]+' · '+stepWho(f)));ul.appendChild(li)});
     dr.appendChild(h('h4',null,'Alur'));dr.appendChild(ul)}
   var fe=pFields(t);if(fe){dr.appendChild(h('h4',null,'Isian'));dr.appendChild(fe)}
+  SD.run('tiket',t,w).forEach(function(e){dr.appendChild(e)});
   dr.appendChild(h('h4',null,'Isi'));dr.appendChild(h('div','pbody',t.body||'(belum ada isi)'));
   dr.appendChild(h('h4',null,'Lampiran'));
   if(!t.files.length)dr.appendChild(h('p','desc','Belum ada lampiran.'));
@@ -2662,6 +2686,7 @@ function pFile(t,f){
   else if(['mp3','wav','m4a','ogg','opus','aac'].indexOf(ext)>=0){pv=h('audio');pv.controls=true;pv.preload='none'}
   else if(['png','jpg','jpeg','webp','gif'].indexOf(ext)>=0){pv=h('img');pv.loading='lazy';pv.alt=f.name}
   if(pv){pv.src=u;row.appendChild(pv)}
+  SD.run('lampiran',t,f,u).forEach(function(e){row.appendChild(e)});
   var a=h('a','btn sec','Unduh');a.href=pFileUrl(t,f,true);a.setAttribute('download',f.name);
   var o=h('a','btn sec','Buka');o.href=u;o.target='_blank';o.rel='noopener';var b=h('div','bar');b.appendChild(o);b.appendChild(a);row.appendChild(b);
   return row;
@@ -3285,6 +3310,7 @@ function orgExtras(){
 }
 function orgDraw(){
   var box=$('vOrg'),amb=OS.amb;box.textContent='';
+  SD.run('org').forEach(function(e){box.appendChild(e)});
   box.appendChild(h('h2',null,'Bagan organisasi'));
   var tb=h('div','bar'),eb=h('button',OS.edit?'btn':'btn sec',OS.edit?'Selesai menyeret':'Ubah susunan (seret)');
   eb.onclick=function(){OS.edit=!OS.edit;orgDraw()};tb.appendChild(eb);

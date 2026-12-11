@@ -39,6 +39,110 @@ SYSTEMS = {
     "hermes": {"user": "hermes", "label": "Hermes", "card": "SOUL.md",
                "unit": "hermes-gateway.service"},
 }
+# Unit: OpenClaw tambahan, masing-masing di user Linux sendiri (misalnya unit lembaga YHC).
+# Didaftarkan oleh skrip pemasangan unit (root) di UNITS_FILE, contoh:
+#   [{"key": "yhc", "label": "YHC", "user": "yhc", "unit": "openclaw-gateway.service"}]
+# Di dashboard, agent unit tetap bersistem "openclaw" dengan id "<key>~<id asli>", sesi
+# "<key>~agent:..." dan tugas terjadwal "<key>~<id>". OpenClaw pusat (user openclaw) tanpa awalan.
+# Pengaturan unit (model, MCP, skill, membuat/mengarsipkan agent) tidak lewat dashboard.
+UNITS_FILE = os.environ.get("SD_UNITS", "/var/lib/server-dash/units.json")
+UNIT_KEY_RE = re.compile(r"^[a-z][a-z0-9]{0,15}$")
+UNIT_SEP = "~"
+OC_PUSAT = {"key": "", "label": "Pusat", "user": "openclaw", "unit": "openclaw-gateway.service",
+            "home": "/home/openclaw/.openclaw"}
+_units = {"mtime": None, "list": []}
+
+
+def oc_units():
+    """Unit terdaftar yang valid (tanpa pusat). Dibaca ulang bila berkasnya berubah."""
+    try:
+        mt = os.stat(UNITS_FILE).st_mtime
+    except OSError:
+        _units.update(mtime=None, list=[])
+        return []
+    if not root_owned(UNITS_FILE):
+        # Daftar unit menentukan user Linux tempat perintah dijalankan: hanya root yang boleh menulisnya.
+        if _units["mtime"] != mt:
+            print("%s bukan milik root atau bisa ditulis user lain; unit diabaikan" % UNITS_FILE, flush=True)
+        _units.update(mtime=mt, list=[])
+        return []
+    if mt == _units["mtime"]:
+        return _units["list"]
+    out = []
+    try:
+        with open(UNITS_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raw = []
+    for u in raw if isinstance(raw, list) else []:
+        if not isinstance(u, dict):
+            continue
+        key, user = str(u.get("key") or ""), str(u.get("user") or "")
+        unit = str(u.get("unit") or "openclaw-gateway.service")
+        if not UNIT_KEY_RE.match(key) or not ID_RE.match(user) or user in ("root", "openclaw", "hermes", "claude") \
+                or not re.match(r"^[a-z0-9@._-]{1,60}\.service$", unit) or any(x["key"] == key for x in out):
+            continue
+        try:
+            home = pwd.getpwnam(user).pw_dir
+        except KeyError:
+            continue
+        out.append({"key": key, "label": str(u.get("label") or key.upper())[:24], "user": user,
+                    "unit": unit, "home": home.rstrip("/") + "/.openclaw"})
+    _units.update(mtime=mt, list=out)
+    return out
+
+
+def oc_insts():
+    return [OC_PUSAT] + oc_units()
+
+
+def oc_inst(key):
+    for i in oc_insts():
+        if i["key"] == key:
+            return i
+    raise Err("unit tidak dikenal")
+
+
+def oc_split(v):
+    """'yhc~lead' -> ('yhc', 'lead'); 'bos' -> ('', 'bos'). Berlaku juga untuk kunci sesi dan id tugas."""
+    if isinstance(v, str) and UNIT_SEP in v:
+        k, _, rest = v.partition(UNIT_SEP)
+        if UNIT_KEY_RE.match(k):
+            return k, rest
+        return None, v
+    return "", v
+
+
+def oc_join(key, v):
+    return v if not key else key + UNIT_SEP + v
+
+
+def agent_user(a):
+    return a.get("user") or SYSTEMS[a["system"]]["user"]
+
+
+def agent_running(a):
+    if a["system"] == "openclaw":
+        i = oc_inst(a.get("unit_key") or "")
+        return unit_running(i["user"], i["unit"])
+    return gateway_running(a["system"])
+
+
+def unit_running(user, unit):
+    try:
+        uid = pwd.getpwnam(user).pw_uid
+        p = "/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/%s/cgroup.procs" % (uid, uid, unit)
+        with open(p) as f:
+            return bool(f.read().strip())
+    except (OSError, KeyError):
+        return False
+
+
+def pusat_only(a, what="Pengaturan ini"):
+    if a.get("unit_key"):
+        raise Err("%s untuk agent unit %s diatur lewat skrip unit, tidak dari dashboard" % (what, a.get("unit_label")))
+
+
 # Berkas aturan yang boleh dibuka dari dashboard. Berkas ingatan (MEMORY.md dan
 # sejenisnya) sengaja tidak termasuk: agent sendiri sering menulisnya.
 OC_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "HEARTBEAT.md"]
@@ -74,6 +178,20 @@ class Err(Exception):
 
 
 papan.Err = Err
+
+
+def unit_of(aid):
+    """Untuk papan: (user Linux, id asli) agent unit, atau None untuk agent pusat/tak dikenal."""
+    uk, native = oc_split(aid)
+    if not uk:
+        return None
+    try:
+        return oc_inst(uk)["user"], native
+    except Err:
+        return None
+
+
+papan.UNIT_OF = unit_of
 
 
 def run_as(user, args, data=None):
@@ -112,13 +230,7 @@ def digest(text):
 
 def gateway_running(system):
     s = SYSTEMS[system]
-    try:
-        uid = pwd.getpwnam(s["user"]).pw_uid
-        p = "/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/%s/cgroup.procs" % (uid, uid, s["unit"])
-        with open(p) as f:
-            return bool(f.read().strip())
-    except (OSError, KeyError):
-        return False
+    return unit_running(s["user"], s["unit"])
 
 
 def swr(state, build, ttl, force=False, fresh=False):
@@ -225,40 +337,53 @@ def invalidate(kinds=None):
             hm_conf.clear()
 
 
-def discover():
-    agents = []
-    # OpenClaw: daftar resmi dari CLI-nya.
+def discover_oc(inst):
+    """Agent satu OpenClaw (pusat atau unit), dari daftar resmi CLI-nya."""
+    key, user = inst["key"], inst["user"]
     try:
-        r = subprocess.run(["runuser", "-l", "openclaw", "-c", "openclaw agents list --json"],
-                           capture_output=True, timeout=90)
+        r = oc_cli("openclaw agents list --json", timeout=90, unit=key)
         txt = r.stdout.decode("utf-8", "replace")
         lst = json.loads(txt[txt.index("["):])
     except Exception:
-        lst = None
-    if lst is None:
-        # CLI gagal sesaat: pakai daftar OpenClaw terakhir supaya agent tidak hilang dari dashboard.
-        prev = [a for a in (astate["data"] or []) if a["system"] == "openclaw"]
+        # CLI gagal sesaat: pakai daftar terakhir supaya agent tidak hilang dari dashboard.
+        prev = [a for a in (astate["data"] or []) if a["system"] == "openclaw" and (a.get("unit_key") or "") == key]
         if prev:
-            print("daftar agent OpenClaw gagal dibaca, memakai daftar terakhir", flush=True)
-        agents.extend(prev)
-        lst = []
+            print("daftar agent OpenClaw %s gagal dibaca, memakai daftar terakhir" % inst["label"], flush=True)
+        return prev
+    out = []
     for a in lst:
         aid = str(a.get("id", ""))
         ws = str(a.get("workspace", ""))
-        if not ID_RE.match(aid) or not ws.startswith("/home/openclaw/"):
+        if not ID_RE.match(aid) or not ws.startswith(os.path.dirname(inst["home"]) + "/") or "/../" in ws:
             continue
-        have = {f["name"] for f in lsjson("openclaw", "lsmd", ws)}
+        have = {f["name"] for f in lsjson(user, "lsmd", ws)}
         files = [n for n in OC_FILES if n in have or n == "AGENTS.md"]
-        agents.append({
-            "system": "openclaw", "id": aid,
+        d = {
+            "system": "openclaw", "id": oc_join(key, aid),
             "name": a.get("identityName") or a.get("name") or aid,
             "emoji": a.get("identityEmoji") or "",
             "model": a.get("model") or "",
             "channel": "Telegram" if a.get("bindings") else "Hanya dashboard",
-            "main": bool(a.get("isDefault")),
+            "main": bool(a.get("isDefault")) and not key,
             "workspace": ws,
             "paths": {n: os.path.join(ws, n) for n in files},
-        })
+        }
+        if key:
+            d.update(unit_key=key, unit_label=inst["label"], user=user, oid=aid,
+                     unit_main=bool(a.get("isDefault")))
+        out.append(d)
+    return out
+
+
+def discover():
+    agents = []
+    insts = oc_insts()
+    res = par(*[(lambda i=i: discover_oc(i)) for i in insts])
+    for inst, (ok, v) in zip(insts, res):
+        if ok:
+            agents.extend(v)
+        else:
+            print("galat daftar agent %s: %r" % (inst["label"], v), flush=True)
     # Hermes: profil bawaan + profil tambahan. Dilewati bila Hermes belum dipasang.
     try:
         pwd.getpwnam("hermes")
@@ -289,7 +414,10 @@ def get_agents(force=False):
 
 def find(req):
     system, aid = req.get("system"), req.get("id")
-    if system not in SYSTEMS or not isinstance(aid, str) or not ID_RE.match(aid):
+    if system not in SYSTEMS or not isinstance(aid, str):
+        raise Err("agent tidak dikenal")
+    uk, native = oc_split(aid)
+    if uk is None or not ID_RE.match(native) or (uk and system != "openclaw"):
         raise Err("agent tidak dikenal")
     for a in get_agents():
         if a["system"] == system and a["id"] == aid:
@@ -392,7 +520,7 @@ def save_locked(agent, name, new, base):
     """Seperti save, untuk pemanggil yang sudah memegang wlock."""
     if len(new.encode("utf-8")) > MAX:
         raise Err("terlalu besar")
-    user = SYSTEMS[agent["system"]]["user"]
+    user = agent_user(agent)
     path = file_path(agent, name)
     old = read_file(user, path)
     if digest(old) != base:
@@ -418,7 +546,10 @@ def save_locked(agent, name, new, base):
 def public(agent, card=None):
     d = {k: agent[k] for k in ("system", "id", "name", "emoji", "model", "channel", "main")}
     d["system_label"] = SYSTEMS[agent["system"]]["label"]
-    d["running"] = gateway_running(agent["system"])
+    d["running"] = agent_running(agent)
+    if agent.get("unit_key"):
+        d.update(unit=agent["unit_key"], unit_label=agent["unit_label"], unit_main=agent["unit_main"],
+                 system_label="%s · unit %s" % (d["system_label"], agent["unit_label"]))
     if card is not None:
         d["tugas"] = card["tugas"].split("\n")[0][:200]
     return d
@@ -431,7 +562,7 @@ def op_agents(req):
     def one(i, a):
         s = SYSTEMS[a["system"]]
         try:
-            cards[i] = parse_card(read_file(s["user"], a["paths"][s["card"]]))
+            cards[i] = parse_card(read_file(agent_user(a), a["paths"][s["card"]]))
         except Exception:
             cards[i] = parse_card("")
     ts = [threading.Thread(target=one, args=(i, a)) for i, a in enumerate(agents)]
@@ -445,12 +576,12 @@ def op_agents(req):
 def op_agent(req):
     a = find(req)
     s = SYSTEMS[a["system"]]
-    text = read_file(s["user"], a["paths"][s["card"]])
+    text = read_file(agent_user(a), a["paths"][s["card"]])
     d = public(a)
     d.update({"card": parse_card(text), "card_file": s["card"], "card_hash": digest(text),
               "files": sorted(a["paths"].keys()), "chat": a["system"] == "openclaw",
-              "manage": a["system"] == "openclaw"})
-    if a["system"] == "openclaw":
+              "manage": a["system"] == "openclaw" and not a.get("unit_key")})
+    if a["system"] == "openclaw" and not a.get("unit_key"):
         try:
             ent = oc_entries().get(a["id"]) or {}
             deny = [str(x) for x in ((ent.get("tools") or {}).get("deny") or [])]
@@ -461,12 +592,18 @@ def op_agent(req):
     return d
 
 
-def oc_cli(script, data=None, timeout=60):
-    """Jalankan perintah openclaw sebagai user openclaw. `script` hanya boleh
-    berisi teks tetap dan nilai yang sudah lolos ID_RE; isi pesan lewat stdin."""
+def oc_cli(script, data=None, timeout=60, unit=""):
+    """Jalankan perintah openclaw sebagai user pemilik OpenClaw itu (pusat: openclaw; unit:
+    user unitnya). `script` hanya boleh berisi teks tetap dan nilai yang sudah lolos ID_RE;
+    isi pesan lewat stdin."""
     kw = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
-    return subprocess.run(["runuser", "-l", "openclaw", "-c", script],
+    return subprocess.run(["runuser", "-l", oc_inst(unit)["user"], "-c", script],
                           capture_output=True, timeout=timeout, **kw)
+
+
+def oid(a):
+    """Id asli agent OpenClaw di instance-nya (tanpa awalan unit)."""
+    return a.get("oid") or a["id"]
 
 
 def first_json(raw):
@@ -493,11 +630,11 @@ def msg_text(content):
 
 
 def chat_history(a):
-    params = json.dumps({"sessionKey": "agent:%s:%s" % (a["id"], CHAT_KEY), "limit": CHAT_HISTORY})
+    params = json.dumps({"sessionKey": "agent:%s:%s" % (oid(a), CHAT_KEY), "limit": CHAT_HISTORY})
     try:
         with hist_lock:
             r = oc_cli("openclaw gateway call chat.history --json --timeout 30000 --params '%s'" % params,
-                       timeout=90)
+                       timeout=90, unit=a.get("unit_key") or "")
         d = first_json(r.stdout)
     except Exception:
         raise Err("riwayat chat tidak bisa dibaca")
@@ -528,10 +665,10 @@ def chat_worker(a, text, key):
     state, err = "done", ""
     script = ('f=$(mktemp) || exit 97; cat > "$f"; '
               'openclaw agent --agent %s --session-key %s --message-file "$f" --json --timeout %d; '
-              'rc=$?; rm -f "$f"; exit $rc' % (a["id"], CHAT_KEY, CHAT_TIMEOUT))
+              'rc=$?; rm -f "$f"; exit $rc' % (oid(a), CHAT_KEY, CHAT_TIMEOUT))
     try:
         with send_sem:
-            r = oc_cli(script, text.encode("utf-8"), CHAT_TIMEOUT + 60)
+            r = oc_cli(script, text.encode("utf-8"), CHAT_TIMEOUT + 60, unit=a.get("unit_key") or "")
         try:
             d = first_json(r.stdout)
         except ValueError:
@@ -575,7 +712,7 @@ def op_chat_send(req):
     text = text.replace("\r\n", "\n").strip()
     if len(text) > CHAT_MAX:
         raise Err("pesan terlalu panjang (maksimal %d karakter)" % CHAT_MAX)
-    if not gateway_running(a["system"]):
+    if not agent_running(a):
         raise Err("agent sedang berhenti")
     key = (a["system"], a["id"])
     with jlock:
@@ -590,7 +727,7 @@ def op_chat_send(req):
 def op_file_get(req):
     a = find(req)
     name = req.get("name")
-    text = read_file(SYSTEMS[a["system"]]["user"], file_path(a, name))
+    text = read_file(agent_user(a), file_path(a, name))
     return {"content": text, "hash": digest(text), "versions": versions(a, name)}
 
 
@@ -609,7 +746,7 @@ def op_card_put(req):
     card = req.get("card")
     if not isinstance(card, dict) or not isinstance(req.get("base"), str):
         raise Err("permintaan tidak sah")
-    text = read_file(s["user"], a["paths"][s["card"]])
+    text = read_file(agent_user(a), a["paths"][s["card"]])
     if digest(text) != req["base"]:
         raise Err("conflict")
     return {"hash": save(a, s["card"], apply_card(text, card), req["base"])}
@@ -893,10 +1030,10 @@ def tok(t):
             "total": int(t.get("totalTokens") or 0)}
 
 
-def oc_usage(aid, start, end):
+def oc_usage(aid, start, end, unit=""):
     params = json.dumps({"agentId": aid, "startDate": start, "endDate": end, "limit": 1000})
     r = oc_cli("openclaw gateway call sessions.usage --json --timeout 120000 --params '%s'" % params,
-               timeout=180)
+               timeout=180, unit=unit)
     d = first_json(r.stdout)
     if "totals" not in d:
         raise Err("pemakaian tidak terbaca")
@@ -990,7 +1127,8 @@ def build_usage():
             print("galat pemakaian %s: %r" % (key, e), flush=True)
             res[key] = None
 
-    jobs_ = [threading.Thread(target=one, args=(("openclaw", a["id"]), oc_usage, a["id"], start, end))
+    jobs_ = [threading.Thread(target=one, args=(("openclaw", a["id"]), oc_usage, oid(a), start, end,
+                                                a.get("unit_key") or ""))
              for a in agents if a["system"] == "openclaw"]
     jobs_.append(threading.Thread(target=one, args=("hermes", hermes_usage)))
     jobs_.append(threading.Thread(target=one, args=("quota", quota_lines)))
@@ -1003,6 +1141,9 @@ def build_usage():
     for a in agents:
         d = {"system": a["system"], "id": a["id"], "name": a["name"], "main": a["main"],
              "system_label": SYSTEMS[a["system"]]["label"], "model": a["model"]}
+        if a.get("unit_key"):
+            d.update(unit=a["unit_key"], unit_label=a["unit_label"], unit_main=a["unit_main"],
+                     system_label="%s · unit %s" % (d["system_label"], a["unit_label"]))
         if a["system"] == "openclaw":
             u = res.get(("openclaw", a["id"]))
         else:
@@ -1056,6 +1197,7 @@ OC_FB_LABEL = {"fb1": "Model cadangan 1 (dipakai bila model utama kena limit ata
 
 
 def model_targets(a):
+    pusat_only(a, "Model")
     if a["system"] == "openclaw":
         opts = list(oc_models())
         fb = oc_entry_fallbacks(a["id"])
@@ -1231,6 +1373,7 @@ def oc_sub(req):
     a = find(req)
     if a["system"] != "openclaw":
         raise Err("hanya untuk agent OpenClaw")
+    pusat_only(a)
     return a
 
 
@@ -1748,7 +1891,7 @@ def handoff_info(a):
     entries = oc_entries()
     main = oc_main_id()
     lst = allow_list(entries, main)
-    names = {x["id"]: x["name"] for x in get_agents() if x["system"] == "openclaw"}
+    names = {x["id"]: x["name"] for x in oc_pusat_agents()}
     if a["main"]:
         return {"main": True, "allowed": [{"id": i, "name": names.get(i, i)} for i in lst]}
     return {"main": False, "main_name": names.get(main, main), "allowed": a["id"] in lst}
@@ -1771,8 +1914,9 @@ def op_handoff_set(req):
     return {"handoff": handoff_info(a)}
 
 
-def oc_sessions():
-    r = oc_cli("openclaw gateway call sessions.list --json --timeout 30000 --params '{\"limit\":200}'", timeout=90)
+def oc_sessions(unit=""):
+    r = oc_cli("openclaw gateway call sessions.list --json --timeout 30000 --params '{\"limit\":200}'", timeout=90,
+               unit=unit)
     return first_json(r.stdout).get("sessions") or []
 
 
@@ -1802,48 +1946,64 @@ def op_work(req):
 
 
 def build_work():
-    names = {x["id"]: x["name"] for x in get_agents() if x["system"] == "openclaw"}
     out = {"running": [], "handoffs": [], "approvals": [], "errors": []}
-    (ok_s, ss), (ok_a, ap) = par(oc_sessions, lambda: oc_cli("openclaw approvals pending --json", timeout=60))
-    if not ok_s:
-        ss = []
-        out["errors"].append("Daftar sesi OpenClaw tidak terbaca.")
+    insts = oc_insts()
+    fns = []
+    for i in insts:
+        fns.append(lambda k=i["key"]: oc_sessions(k))
+        fns.append(lambda k=i["key"]: oc_cli("openclaw approvals pending --json", timeout=60, unit=k))
+    res = par(*fns)
     week = time.time() - 7 * 86400
-    for s in ss:
-        key = str(s.get("key", ""))
-        if not key.startswith("agent:"):
-            continue
-        aid = key.split(":")[1]
-        upd = s.get("updatedAt")
-        upd = upd / 1000.0 if isinstance(upd, (int, float)) else None
-        row = {"key": key, "agent": names.get(aid, aid), "agent_id": aid, "kind": sess_kind(key),
-               "label": str(s.get("displayName") or s.get("label") or "")[:200],
-               "updated": upd, "active": bool(s.get("hasActiveRun")), "status": str(s.get("status") or "")}
-        if row["active"]:
-            out["running"].append(row)
-        if ":subagent:" in key and upd and upd >= week:
-            out["handoffs"].append(row)
+    all_names = {}
+    for n, inst in enumerate(insts):
+        key_u = inst["key"]
+        (ok_s, ss), (ok_a, ap) = res[2 * n], res[2 * n + 1]
+        names = oc_names(key_u)
+        all_names.update({oc_join(key_u, k): v for k, v in names.items()})
+        where = "OpenClaw" + (" unit " + inst["label"] if key_u else "")
+        if not ok_s:
+            ss = []
+            out["errors"].append("Daftar sesi %s tidak terbaca." % where)
+        for s in ss:
+            key = str(s.get("key", ""))
+            if not key.startswith("agent:"):
+                continue
+            aid = key.split(":")[1]
+            upd = s.get("updatedAt")
+            upd = upd / 1000.0 if isinstance(upd, (int, float)) else None
+            row = {"key": oc_join(key_u, key), "agent": names.get(aid, aid), "agent_id": oc_join(key_u, aid),
+                   "kind": sess_kind(key), "label": str(s.get("displayName") or s.get("label") or "")[:200],
+                   "updated": upd, "active": bool(s.get("hasActiveRun")), "status": str(s.get("status") or "")}
+            if key_u:
+                row["unit_label"] = inst["label"]
+            if row["active"]:
+                out["running"].append(row)
+            if ":subagent:" in key and upd and upd >= week:
+                out["handoffs"].append(row)
+        try:
+            if not ok_a:
+                raise ap
+            for p in first_json(ap.stdout).get("approvals") or []:
+                if not isinstance(p, dict) or not APPROVAL_RE.match(str(p.get("id", ""))):
+                    continue
+                detail = {k: p[k] for k in p if k != "id" and isinstance(p[k], (str, int, float, bool))}
+                for k in ("command", "request", "summary"):
+                    if isinstance(p.get(k), (dict, list)):
+                        detail[k] = json.dumps(p[k], ensure_ascii=False)[:1000]
+                if key_u:
+                    detail["unit"] = inst["label"]
+                out["approvals"].append({"id": oc_join(key_u, str(p["id"])), "detail": detail})
+        except Exception:
+            out["errors"].append("Daftar permintaan izin %s tidak terbaca." % where)
     out["handoffs"] = sorted(out["handoffs"], key=lambda r: -(r["updated"] or 0))[:15]
     active = {r["key"] for r in out["running"]}
     with jlock:
         for (system, aid), j in jobs.items():
-            if j["state"] == "running" and "agent:%s:%s" % (aid, CHAT_KEY) not in active:
-                out["running"].append({"key": "", "agent": names.get(aid, aid), "agent_id": aid,
+            uk, native = oc_split(aid)
+            if j["state"] == "running" and oc_join(uk or "", "agent:%s:%s" % (native, CHAT_KEY)) not in active:
+                out["running"].append({"key": "", "agent": all_names.get(aid, aid), "agent_id": aid,
                                        "kind": "Pesan dari dashboard", "label": "", "updated": j["started"],
                                        "active": True, "status": "running"})
-    try:
-        if not ok_a:
-            raise ap
-        for p in first_json(ap.stdout).get("approvals") or []:
-            if not isinstance(p, dict) or not APPROVAL_RE.match(str(p.get("id", ""))):
-                continue
-            detail = {k: p[k] for k in p if k != "id" and isinstance(p[k], (str, int, float, bool))}
-            for k in ("command", "request", "summary"):
-                if isinstance(p.get(k), (dict, list)):
-                    detail[k] = json.dumps(p[k], ensure_ascii=False)[:1000]
-            out["approvals"].append({"id": str(p["id"]), "detail": detail})
-    except Exception:
-        out["errors"].append("Daftar permintaan izin OpenClaw tidak terbaca.")
     out["hermes_paused"] = hermes_paused()
     out["hermes_running"] = gateway_running("hermes")
     return out
@@ -1851,9 +2011,11 @@ def build_work():
 
 def op_approval_resolve(req):
     pid, dec = req.get("id"), req.get("decision")
-    if not isinstance(pid, str) or not APPROVAL_RE.match(pid) or dec not in DECISIONS:
+    uk, native = oc_split(pid) if isinstance(pid, str) else (None, "")
+    if uk is None or not APPROVAL_RE.match(native) or dec not in DECISIONS:
         raise Err("permintaan tidak sah")
-    r = oc_cli("openclaw approvals resolve %s %s --json" % (pid, dec), timeout=60)
+    oc_inst(uk)
+    r = oc_cli("openclaw approvals resolve %s %s --json" % (native, dec), timeout=60, unit=uk)
     print("izin %s: %s (kode %d)" % (pid, dec, r.returncode), flush=True)
     if r.returncode != 0:
         raise Err("keputusan gagal dikirim; mungkin permintaannya sudah kedaluwarsa")
@@ -1861,29 +2023,33 @@ def op_approval_resolve(req):
 
 
 def op_stop_all(req):
+    """Hentikan semua giliran yang sedang berjalan, di OpenClaw pusat dan semua unit."""
     pause = req.get("hermes") is True
     stopped, failed = [], 0
-    try:
-        ss = oc_sessions()
-    except Exception:
-        ss = []
-        failed += 1
-    for s in ss:
-        key = str(s.get("key", ""))
-        if not s.get("hasActiveRun") or not re.match(r"^agent:[a-z0-9_:.-]{1,200}$", key):
-            continue
-        if STOP_ONLY and not key.startswith(STOP_ONLY):
-            continue  # hanya dipakai salinan percobaan
-        params = json.dumps({"key": key, "clearQueued": True})
+    for inst in oc_insts():
+        uk = inst["key"]
         try:
-            r = oc_cli("openclaw gateway call sessions.abort --json --timeout 20000 --params '%s'" % params, timeout=60)
-            d = first_json(r.stdout)
-            if d.get("ok"):
-                stopped.append(key)
-            else:
-                failed += 1
+            ss = oc_sessions(uk)
         except Exception:
+            ss = []
             failed += 1
+        for s in ss:
+            key = str(s.get("key", ""))
+            if not s.get("hasActiveRun") or not re.match(r"^agent:[a-z0-9_:.-]{1,200}$", key):
+                continue
+            if STOP_ONLY and not oc_join(uk, key).startswith(STOP_ONLY):
+                continue  # hanya dipakai salinan percobaan
+            params = json.dumps({"key": key, "clearQueued": True})
+            try:
+                r = oc_cli("openclaw gateway call sessions.abort --json --timeout 20000 --params '%s'" % params,
+                           timeout=60, unit=uk)
+                d = first_json(r.stdout)
+                if d.get("ok"):
+                    stopped.append(oc_join(uk, key))
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
     paused = False
     if pause:
         r = hm_cli("hermes pause --reason 'Dihentikan pemilik dari dashboard server'", timeout=60)
@@ -1999,8 +2165,8 @@ def q(v):
     return shlex.quote(v)
 
 
-def oc_json(script, timeout=90):
-    r = oc_cli(script, timeout=timeout)
+def oc_json(script, timeout=90, unit=""):
+    r = oc_cli(script, timeout=timeout, unit=unit)
     try:
         return first_json(r.stdout)
     except ValueError:
@@ -2008,8 +2174,14 @@ def oc_json(script, timeout=90):
         raise Err("OpenClaw tidak menjawab")
 
 
-def oc_names():
-    return {x["id"]: x["name"] for x in get_agents() if x["system"] == "openclaw"}
+def oc_names(unit=""):
+    """{id asli: nama} agent satu OpenClaw (pusat bila unit kosong)."""
+    return {oid(x): x["name"] for x in get_agents()
+            if x["system"] == "openclaw" and (x.get("unit_key") or "") == unit}
+
+
+def oc_pusat_agents():
+    return [a for a in get_agents() if a["system"] == "openclaw" and not a.get("unit_key")]
 
 
 def owner_chat():
@@ -2037,12 +2209,13 @@ def iso_ts(v):
 
 
 # --- Sesi ---
-def oc_session_rows():
+def oc_session_rows(unit=""):
     d = oc_json("openclaw gateway call sessions.list --json --timeout 60000 --params "
-                "'{\"limit\":300,\"archived\":\"all\",\"includeDerivedTitles\":true}'", 120)
+                "'{\"limit\":300,\"archived\":\"all\",\"includeDerivedTitles\":true}'", 120, unit=unit)
     if d.get("ok") is False:
         raise Err("daftar sesi OpenClaw tidak terbaca")
-    names = oc_names()
+    names = oc_names(unit)
+    label = oc_inst(unit)["label"] if unit else ""
     out = []
     for s in d.get("sessions") or []:
         key = str(s.get("key", ""))
@@ -2052,7 +2225,8 @@ def oc_session_rows():
         main = key == "agent:%s:main" % aid
         active = bool(s.get("hasActiveRun"))
         title = s.get("label") or s.get("displayName") or s.get("derivedTitle") or s.get("title") or ""
-        out.append({"system": "openclaw", "id": key, "agent": names.get(aid, aid), "kind": sess_kind(key),
+        out.append({"system": "openclaw", "id": oc_join(unit, key), "agent": names.get(aid, aid), "kind": sess_kind(key),
+                    "unit_label": label,
                     "title": str(title)[:200], "updated": ms(s.get("updatedAt")),
                     "count": s.get("totalTokens"), "count_label": "token",
                     "archived": bool(s.get("archived") or s.get("archivedAt")),
@@ -2096,7 +2270,10 @@ def op_sessions(req):
 
 def build_sessions():
     out, errors = [], []
-    for label, (ok, v) in zip(("OpenClaw", "Hermes"), par(oc_session_rows, hm_session_rows)):
+    insts = oc_insts()
+    labels = ["OpenClaw" + (" unit " + i["label"] if i["key"] else "") for i in insts] + ["Hermes"]
+    fns = [(lambda k=i["key"]: oc_session_rows(k)) for i in insts] + [hm_session_rows]
+    for label, (ok, v) in zip(labels, par(*fns)):
         if ok:
             out += v
         else:
@@ -2111,7 +2288,10 @@ def op_session_archive(req):
     system, sid, arch = req.get("system"), req.get("id"), req.get("archived")
     if system not in SYSTEMS or not isinstance(sid, str) or not isinstance(arch, bool):
         raise Err("permintaan tidak sah")
-    rows = oc_session_rows() if system == "openclaw" else hm_session_rows()
+    uk, native = oc_split(sid)
+    if uk is None or (uk and system != "openclaw"):
+        raise Err("permintaan tidak sah")
+    rows = oc_session_rows(uk) if system == "openclaw" else hm_session_rows()
     row = next((r for r in rows if r["id"] == sid), None)
     if not row:
         raise Err("sesi tidak ditemukan")
@@ -2120,12 +2300,13 @@ def op_session_archive(req):
     if arch and row["active"]:
         raise Err("sesi ini sedang berjalan; tunggu sampai selesai")
     if system == "openclaw":
-        if not OC_KEY_RE.match(sid):
+        if not OC_KEY_RE.match(native):
             raise Err("permintaan tidak sah")
-        p = {"key": sid, "archived": arch}
+        p = {"key": native, "archived": arch}
         if re.match(r"^[A-Za-z0-9_.:-]{1,120}$", row["_sid"]):
             p["expectedSessionId"] = row["_sid"]
-        d = oc_json("openclaw gateway call sessions.patch --json --timeout 30000 --params '%s'" % json.dumps(p), 90)
+        d = oc_json("openclaw gateway call sessions.patch --json --timeout 30000 --params '%s'" % json.dumps(p), 90,
+                    unit=uk)
         if not d.get("ok"):
             print("galat arsip sesi:", json.dumps(d)[:300], flush=True)
             raise Err("OpenClaw menolak mengubah sesi ini")
@@ -2158,9 +2339,10 @@ def oc_sched_text(s):
     return {"kind": str(k or ""), "value": json.dumps(s)[:120], "tz": ""}
 
 
-def oc_jobs():
-    d = oc_json("openclaw cron list --all --json", 90)
-    names = oc_names()
+def oc_jobs(unit=""):
+    d = oc_json("openclaw cron list --all --json", 90, unit=unit)
+    names = oc_names(unit)
+    label = oc_inst(unit)["label"] if unit else ""
     out = []
     for j in d.get("jobs") or []:
         jid = str(j.get("id", ""))
@@ -2171,7 +2353,8 @@ def oc_jobs():
         dl = j.get("delivery") or {}
         managed = str(j.get("description") or "").startswith("[managed-by=")
         aid = str(j.get("effectiveAgentId") or j.get("agentId") or "")
-        out.append({"system": "openclaw", "id": jid, "agent": names.get(aid, aid), "agent_id": aid,
+        out.append({"system": "openclaw", "id": oc_join(unit, jid), "agent": names.get(aid, aid),
+                    "agent_id": oc_join(unit, aid), "unit_label": label, "_jid": jid,
                     "name": str(j.get("displayName") or j.get("name") or jid)[:200],
                     "description": str(j.get("description") or "")[:500],
                     "schedule": oc_sched_text(j.get("schedule") or {}),
@@ -2231,22 +2414,28 @@ def op_cron(req):
 
 def build_cron():
     jobs, errors = [], []
-    for label, (ok, v) in zip(("OpenClaw", "Hermes"), par(oc_jobs, hm_jobs)):
+    insts = oc_insts()
+    labels = ["OpenClaw" + (" unit " + i["label"] if i["key"] else "") for i in insts] + ["Hermes"]
+    fns = [(lambda k=i["key"]: oc_jobs(k)) for i in insts] + [hm_jobs]
+    for label, (ok, v) in zip(labels, par(*fns)):
         if ok:
-            jobs += v
+            jobs += strip_private(v)
         else:
             e = v
             print("galat tugas terjadwal %s: %r" % (label, e), flush=True)
             errors.append("Tugas terjadwal %s tidak terbaca%s." % (label, ": " + str(e) if isinstance(e, Err) else ""))
-    agents = [{"system": a["system"], "id": a["id"], "name": a["name"]} for a in get_agents()
-              if a["system"] == "openclaw" or a["id"] == "default"]
+    agents = [{"system": a["system"], "id": a["id"], "name": a["name"], "unit_label": a.get("unit_label") or ""}
+              for a in get_agents() if a["system"] == "openclaw" or a["id"] == "default"]
     return {"jobs": jobs, "errors": errors, "agents": agents, "telegram": bool(owner_chat()), "tz": TZ}
 
 
 def find_job(system, jid):
-    if system not in SYSTEMS or not isinstance(jid, str) or not JOB_RE.match(jid):
+    if system not in SYSTEMS or not isinstance(jid, str):
         raise Err("permintaan tidak sah")
-    j = next((x for x in (oc_jobs() if system == "openclaw" else hm_jobs()) if x["id"] == jid), None)
+    uk, native = oc_split(jid)
+    if uk is None or not JOB_RE.match(native) or (uk and system != "openclaw"):
+        raise Err("permintaan tidak sah")
+    j = next((x for x in (oc_jobs(uk) if system == "openclaw" else hm_jobs()) if x["id"] == jid), None)
     if not j:
         raise Err("tugas tidak ditemukan")
     return j
@@ -2257,13 +2446,14 @@ def op_cron_action(req):
     if act not in ("run", "enable", "disable", "delete"):
         raise Err("permintaan tidak sah")
     j = find_job(system, req.get("id"))
-    jid = j["id"]
+    jid = j.get("_jid") or j["id"]
+    uk = oc_split(j["id"])[0] if system == "openclaw" else ""
     if act == "delete" and not j["deletable"]:
         raise Err("tugas ini dikelola plugin OpenClaw dan tidak bisa dihapus dari sini; matikan saja")
     with wlock:
         if system == "openclaw":
             cmd = {"run": "run", "enable": "enable", "disable": "disable", "delete": "rm"}[act]
-            r = oc_cli("openclaw cron %s %s --json" % (cmd, jid), timeout=90)
+            r = oc_cli("openclaw cron %s %s --json" % (cmd, jid), timeout=90, unit=uk)
             if r.returncode != 0:
                 print("galat cron %s:" % cmd, (r.stdout + r.stderr).decode("utf-8", "replace")[-300:], flush=True)
                 raise Err("OpenClaw menolak permintaan ini")
@@ -2319,16 +2509,24 @@ def op_cron_save(req):
     elif req.get("message") is None:
         raise Err("pesan untuk agent tidak boleh kosong")
     name, sk, sv, msg, deliver = clean_job(req)
+    uk = ""
+    if system == "openclaw":
+        uk = oc_split(old["id"] if old else req.get("agent") or "")[0]
+        if uk is None:
+            raise Err("agent tidak dikenal")
+        if uk and deliver == "telegram":
+            raise Err("hasil tugas agent unit tidak dikirim ke Telegram pemilik; biarkan agent unit yang melapor")
     chat = owner_chat()
     if deliver == "telegram" and not chat:
         raise Err("id Telegram pemilik tidak ditemukan di pengaturan OpenClaw")
     with wlock:
         if system == "openclaw":
             if old:
-                aid = old["agent_id"]
+                aid = oc_split(old["agent_id"])[1]
+                jid = old["_jid"]
             else:
-                aid = req.get("agent")
-                if not isinstance(aid, str) or aid not in oc_names():
+                aid = oc_split(req.get("agent"))[1]
+                if not isinstance(aid, str) or aid not in oc_names(uk):
                     raise Err("agent tidak dikenal")
             when = {"cron": "--cron %s --tz %s" % (q(sv), TZ), "every": "--every %s" % q(sv),
                     "at": "--at %s" % q(sv + ":00" + TZ_OFF)}[sk]
@@ -2338,7 +2536,7 @@ def op_cron_save(req):
             else:
                 script = ("openclaw cron add --name %s --agent %s %s --message %s --session isolated %s --json"
                           % (q(name), aid, when, q(msg), dl))
-            r = oc_cli(script, timeout=90)
+            r = oc_cli(script, timeout=90, unit=uk)
             if r.returncode != 0:
                 tail = (r.stdout + r.stderr).decode("utf-8", "replace")[-400:]
                 print("galat simpan cron OpenClaw:", tail, flush=True)
@@ -2348,6 +2546,7 @@ def op_cron_save(req):
                 newid = str(first_json(r.stdout).get("id") or (first_json(r.stdout).get("job") or {}).get("id") or jid or "")
             except ValueError:
                 newid = jid or ""
+            newid = oc_join(uk, newid) if newid else newid
         else:
             if not old and req.get("agent") != "default":
                 raise Err("agent tidak dikenal")
@@ -2389,15 +2588,25 @@ def op_logs(req):
     except (TypeError, ValueError):
         n = 200
     n = max(20, min(n, 1000))
-    if src not in LOG_SOURCES:
+    if src not in log_sources():
         raise Err("sumber log tidak dikenal")
     return cached(keyed_state("logs", (src, n)), lambda: build_logs(src, n), VIEW_TTL["logs"], req)
 
 
+def log_sources():
+    """Sumber log: bawaan + satu sumber per unit OpenClaw ("openclaw~yhc")."""
+    d = dict(LOG_SOURCES)
+    for u in oc_units():
+        d["openclaw" + UNIT_SEP + u["key"]] = \
+            "OpenClaw unit " + u["label"]
+    return d
+
+
 def build_logs(src, n):
     rows = []
-    if src == "openclaw":
-        r = oc_cli("openclaw logs --json --plain --limit %d" % n, timeout=60)
+    if src == "openclaw" or src.startswith("openclaw" + UNIT_SEP):
+        uk = src.partition(UNIT_SEP)[2]
+        r = oc_cli("openclaw logs --json --plain --limit %d" % n, timeout=60, unit=uk)
         for line in r.stdout.decode("utf-8", "replace").splitlines():
             try:
                 d = json.loads(line)
@@ -2441,8 +2650,8 @@ def build_logs(src, n):
                 cur["msg"] = cut(cur["msg"] + "\n" + line)  # lanjutan baris (traceback)
             elif line.strip():
                 rows.append({"ts": None, "level": "info", "part": "", "msg": cut(line)})
-    return {"source": src, "label": LOG_SOURCES[src], "rows": rows[-n:],
-            "sources": [{"id": k, "name": v} for k, v in LOG_SOURCES.items()]}
+    return {"source": src, "label": log_sources().get(src, src), "rows": rows[-n:],
+            "sources": [{"id": k, "name": v} for k, v in log_sources().items()]}
 
 
 # --- Skills dan kanal ---
@@ -2738,7 +2947,7 @@ def op_install_status(req):
         t.start()
     for t in ts:
         t.join()
-    oc = [{"id": a["id"], "name": a["name"]} for a in get_agents() if a["system"] == "openclaw"]
+    oc = [{"id": a["id"], "name": a["name"]} for a in oc_pusat_agents()]
     return {"tools": out, "groups": installer.GROUPS, "job": last_job(), "history": history(),
             "oc_agents": oc}
 
@@ -2791,7 +3000,7 @@ def op_install_start(req):
             if not tool_installed(installer.TOOL["openclaw"]):
                 raise Err("OpenClaw belum terpasang")
             if target != "global":
-                names = {a["id"]: a["name"] for a in get_agents() if a["system"] == "openclaw"}
+                names = {a["id"]: a["name"] for a in oc_pusat_agents()}
                 if target not in names:
                     raise Err("agent tidak dikenal")
                 where = "agent " + names[target]
@@ -3228,7 +3437,7 @@ def hm_conf_full():
 
 
 def build_conn():
-    oc_agents = [a for a in get_agents() if a["system"] == "openclaw"]
+    oc_agents = oc_pusat_agents()
     fns = ([hm_auth_list, hm_conf_full, oc_conf] + [(lambda aid=a["id"]: oc_status(aid)) for a in oc_agents]
            + [gemini_plugin_info])
     res = par(*fns)
@@ -3312,8 +3521,8 @@ def op_conn(req):
 
 def oc_main_agent(req):
     aid = req.get("agent")
-    for a in get_agents():
-        if a["system"] == "openclaw" and (a["id"] == aid or (aid is None and a["main"])):
+    for a in oc_pusat_agents():
+        if a["id"] == aid or (aid is None and a["main"]):
             return a
     raise Err("agent OpenClaw tidak dikenal")
 
@@ -4400,8 +4609,10 @@ def ang_positions(agents=None):
 # ----- pembacaan pemakaian: baris {date, model, tokens, usd, sub}
 def ang_oc_rows(aid, start_date):
     end = datetime.datetime.now(ZoneInfo(TZ)).strftime("%Y-%m-%d")
-    params = json.dumps({"agentId": aid, "startDate": start_date, "endDate": end, "limit": 1})
-    r = oc_cli("openclaw gateway call sessions.usage --json --timeout 120000 --params '%s'" % params, timeout=180)
+    uk, native = oc_split(aid)
+    params = json.dumps({"agentId": native, "startDate": start_date, "endDate": end, "limit": 1})
+    r = oc_cli("openclaw gateway call sessions.usage --json --timeout 120000 --params '%s'" % params, timeout=180,
+               unit=uk or "")
     md = (first_json(r.stdout).get("aggregates") or {}).get("modelDaily")
     if not isinstance(md, list):
         raise Err("pemakaian OpenClaw tidak terbaca")
@@ -4467,9 +4678,11 @@ def ang_claude_rows(cut):
 
 # ----- model cadangan
 def oc_chain(aid):
-    """(model utama, [model cadangan]) agent OpenClaw, dari openclaw.json."""
+    """(model utama, [model cadangan]) agent OpenClaw, dari openclaw.json (pusat atau unitnya)."""
     try:
-        c = json.loads(read_file("openclaw", OC_CONF) or "{}")
+        uk, aid = oc_split(aid)
+        inst = oc_inst(uk or "")
+        c = json.loads(read_file(inst["user"], inst["home"] + "/openclaw.json") or "{}")
     except (ValueError, Err):
         return "", []
     ag = c.get("agents") if isinstance(c, dict) else {}
@@ -4559,9 +4772,10 @@ def ang_hold(p, st):
     with wlock:
         try:
             if p["system"] == "openclaw":
-                for j in oc_jobs():
+                uk = oc_split(p["id"])[0] or ""
+                for j in oc_jobs(uk):
                     if j["agent_id"] == p["id"] and j["enabled"]:
-                        if oc_cli("openclaw cron disable %s --json" % j["id"], timeout=90).returncode == 0:
+                        if oc_cli("openclaw cron disable %s --json" % j["_jid"], timeout=90, unit=uk).returncode == 0:
                             held.append(j["id"])
             elif p["system"] == "hermes" and p["id"] == "default":
                 for j in hm_jobs():
@@ -4583,7 +4797,10 @@ def ang_release(key, st, why):
         for jid in st.get("held_jobs") or []:
             try:
                 if sysname == "openclaw":
-                    back += oc_cli("openclaw cron enable %s --json" % jid, timeout=90).returncode == 0
+                    uk, native = oc_split(jid)
+                    if uk is not None and JOB_RE.match(native):
+                        back += oc_cli("openclaw cron enable %s --json" % native, timeout=90,
+                                       unit=uk).returncode == 0
                 elif sysname == "hermes":
                     hm_api("POST", "/api/cron/jobs/%s/resume?profile=default" % jid)
                     back += 1
@@ -4937,11 +5154,18 @@ def build_org():
                                   running=r.stdout.decode().strip() == "active")
         out["coordinator"].update({"ws": "claude", "ws_label": papan.WS["claude"]["label"], "prefix": "K",
                                    "open": open_by_ws.get("claude", 0)})
-    for sysname in ("openclaw", "hermes"):
-        lst = [a for a in agents if a["system"] == sysname]
+    # Satu kelompok per OpenClaw (pusat lalu tiap unit) dan satu untuk Hermes.
+    groups = [("openclaw", [a for a in agents if a["system"] == "openclaw" and not a.get("unit")], None)]
+    for u in oc_units():
+        groups.append(("openclaw", [a for a in agents if a.get("unit") == u["key"]], u))
+    groups.append(("hermes", [a for a in agents if a["system"] == "hermes"], None))
+    for sysname, lst, unit in groups:
         if not lst:
             continue
-        mains = [a for a in lst if a["main"]] or lst[:1]
+        if unit:
+            mains = [a for a in lst if a.get("unit_main")] or lst[:1]
+        else:
+            mains = [a for a in lst if a["main"]] or lst[:1]
         for m in mains:
             key = "%s:%s" % (sysname, m["id"])
             model = m["model"]
@@ -4952,6 +5176,9 @@ def build_org():
                     model = ""
             node = dict(ws_info(key), key=key, name=m["name"], runtime=SYSTEMS[sysname]["label"], model=model,
                         role=m.get("tugas") or "", running=m["running"], team=[])
+            if unit:
+                node.update(unit=unit["key"], unit_label=unit["label"],
+                            runtime="%s · unit %s" % (SYSTEMS[sysname]["label"], unit["label"]))
             for a in lst:
                 if a is m or a["main"]:
                     continue
@@ -5007,7 +5234,7 @@ def struct_write(texts):
                 if not a:
                     continue
                 sy = SYSTEMS[a["system"]]
-                old = read_file(sy["user"], a["paths"][sy["card"]])
+                old = read_file(agent_user(a), a["paths"][sy["card"]])
                 save(a, sy["card"], apply_struct_block(old, body), digest(old))
             elif w["system"] == "cli":
                 for name in ("AGENTS.md", "GEMINI.md"):
@@ -5173,6 +5400,98 @@ class Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
 
 
+# ---------- Modul tambahan ----------
+# Satu folder per modul di MODUL_DIR (dipasang pemilik sebagai root, misalnya dari repo PilotYHC).
+# modul.json: {"nama": "...", "keterangan": "..."}; modul.js: tampilan (disisipkan layanan web);
+# modul.py (opsional): OPS = {"nama": fungsi(req) -> dict} untuk GET/POST /api/modul,
+# init(sd) dipanggil sekali dengan modul agentd ini, tick() dipanggil tiap menit.
+# Hanya berkas milik root yang tidak bisa ditulis user lain yang dimuat: modul.py berjalan sebagai root.
+MODUL_DIR = os.environ.get("SD_MODUL", "/opt/server-dash/modul")
+MODUL_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
+MODS = {}
+
+
+def root_owned(path):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return st.st_uid == 0 and not st.st_mode & 0o022 and not os.path.islink(path)
+
+
+def modul_load():
+    import importlib.util
+    if not root_owned(MODUL_DIR):
+        return
+    for name in sorted(os.listdir(MODUL_DIR)):
+        d = os.path.join(MODUL_DIR, name)
+        if not MODUL_RE.match(name) or not root_owned(d) or not root_owned(os.path.join(d, "modul.json")):
+            continue
+        try:
+            with open(os.path.join(d, "modul.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            print("modul %s: modul.json tidak sah" % name, flush=True)
+            continue
+        m = {"name": name, "meta": meta if isinstance(meta, dict) else {}, "ops": {}, "tick": None}
+        py = os.path.join(d, "modul.py")
+        if os.path.exists(py):
+            if not root_owned(py):
+                print("modul %s: modul.py bukan milik root, dilewati" % name, flush=True)
+                continue
+            try:
+                spec = importlib.util.spec_from_file_location("sdmodul_" + name.replace("-", "_"), py)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                if hasattr(mod, "init"):
+                    mod.init(sys.modules[__name__])
+                m["ops"] = {k: v for k, v in (getattr(mod, "OPS", None) or {}).items()
+                            if isinstance(k, str) and MODUL_RE.match(k) and callable(v)}
+                m["tick"] = getattr(mod, "tick", None)
+            except Exception as e:
+                print("modul %s gagal dimuat: %r" % (name, e), flush=True)
+                continue
+        MODS[name] = m
+        print("modul %s dimuat (%d operasi)" % (name, len(m["ops"])), flush=True)
+
+
+def modul_call(req, body):
+    m = MODS.get(req.get("m")) if isinstance(req.get("m"), str) else None
+    fn = m["ops"].get(req.get("f")) if m and isinstance(req.get("f"), str) else None
+    if not fn:
+        raise Err("operasi modul tidak dikenal")
+    try:
+        out = fn(body if isinstance(body, dict) else {})
+    except Err:
+        raise
+    except Exception as e:
+        print("galat modul %s/%s: %r" % (m["name"], req.get("f"), e), flush=True)
+        raise Err("galat di modul " + m["name"])
+    return out if isinstance(out, dict) else {"data": out}
+
+
+def op_modul(req):
+    return modul_call(req, dict(req.get("q") or {}, _method="GET"))
+
+
+def op_modul_post(req):
+    return modul_call(req, dict(req.get("body") or {}, _method="POST"))
+
+
+def modul_loop():
+    while True:
+        time.sleep(60)
+        for m in list(MODS.values()):
+            if m["tick"]:
+                try:
+                    m["tick"]()
+                except Exception as e:
+                    print("galat tick modul %s: %r" % (m["name"], e), flush=True)
+
+
+OPS.update({"modul": op_modul, "modul_post": op_modul_post})
+
+
 def main():
     if os.path.exists(SOCK):
         os.unlink(SOCK)
@@ -5198,6 +5517,8 @@ def main():
     threading.Thread(target=warm, daemon=True).start()
     threading.Thread(target=ang_loop, daemon=True).start()
     threading.Thread(target=struct_sync, daemon=True).start()
+    modul_load()
+    threading.Thread(target=modul_loop, daemon=True).start()
     print("agentd siap", flush=True)
     srv.serve_forever()
 

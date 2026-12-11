@@ -69,6 +69,31 @@ def net_bytes():
     return rx, tx
 
 
+UNITS_FILE = os.environ.get("SD_UNITS", "/var/lib/server-dash/units.json")
+
+
+def unit_units():
+    """Gateway OpenClaw tiap unit lembaga yang didaftarkan skrip pemasangan unit."""
+    try:
+        st = os.lstat(UNITS_FILE)
+        if st.st_uid != 0 or st.st_mode & 0o022:
+            return []
+        with open(UNITS_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for u in raw if isinstance(raw, list) else []:
+        if not isinstance(u, dict):
+            continue
+        user, unit = str(u.get("user") or ""), str(u.get("unit") or "openclaw-gateway.service")
+        if user in ("", "root", "openclaw", "hermes", "claude") or "/" in user or "/" in unit:
+            continue
+        label = str(u.get("label") or u.get("key") or user)[:24]
+        out.append((user, unit, "OpenClaw unit " + label, "Agent unit " + label))
+    return out
+
+
 def user_unit(user, unit):
     try:
         uid = pwd.getpwnam(user).pw_uid
@@ -167,7 +192,7 @@ def main():
             f2b_t = now
 
         services = []
-        for user, unit, name, desc in USER_UNITS:
+        for user, unit, name, desc in USER_UNITS + unit_units():
             s = user_unit(user, unit)
             s.update({"name": name, "desc": desc, "owner": user})
             services.append(s)

@@ -86,6 +86,18 @@ STATUSES = ("antre", "kerja", "tunggu", "selesai", "batal")
 # Semua yang bisa disesuaikan pemilik dari dashboard: identitas & menu (umum), tampilan papan dan
 # isian tiket (papan), ruang kerja + alur (ruang), kabar (kabar). Kode hanya memuat bawaan netral.
 SYSTEM_USER = {"openclaw": "openclaw", "hermes": "hermes", "claude": "claude"}
+# Diisi agentd: fungsi(id agent OpenClaw) -> (user Linux, id asli) untuk agent unit ("yhc~lead"),
+# atau None untuk agent OpenClaw pusat.
+UNIT_OF = None
+
+
+def ws_user(c):
+    """User Linux pemilik ruang kerja: user unit untuk agent unit, selain itu user runtime-nya."""
+    if c["system"] == "openclaw" and UNIT_OF:
+        u = UNIT_OF(c.get("agent") or "")
+        if u:
+            return u[0]
+    return SYSTEM_USER[c["system"]]
 KINDS = (0, 1, 2, 3)
 COLS = ("antre", "kerja", "tunggu", "selesai", "batal")
 UMUM_DEFAULT = {"nama": "Dashboard Server", "pemilik": "", "tz": "Asia/Jakarta", "bahasa": "id",
@@ -124,7 +136,7 @@ def _cfg_ws(w):
 def _ws_cfg(c):
     """Bentuk pengaturan → ruang kerja (bentuk WS) yang dipakai kode lain."""
     w = {k: c[k] for k in ("label", "icon", "system", "agent", "main", "prefix", "orgs", "team")}
-    w["user"] = SYSTEM_USER[c["system"]]
+    w["user"] = ws_user(c)
     w["flow"] = [[s["nama"], OWNER if s["oleh"] == "@" else s["oleh"], s["jenis"],
                   {"kembali": s.get("kembali"), "jam": s.get("jam", 0)}] for s in c["flow"]]
     if c.get("boss"):
@@ -1168,9 +1180,11 @@ def send_agent(ws, lines):
            "`papan lanjut <nomor> \"ringkasan\"`. Tidak perlu meminta persetujuan lagi lewat Telegram: "
            "papan akan memberi tahu %s sendiri." % (w["label"], OWNER, "\n".join(lines), OWNER))
     if w["system"] == "openclaw":
+        u = UNIT_OF(w["agent"]) if UNIT_OF else None
+        user, aid = u if u else ("openclaw", w["agent"])
         script = ('f=$(mktemp) || exit 97; cat > "$f"; openclaw agent --agent %s --session-key main '
-                  '--message-file "$f" --json --timeout 900; rc=$?; rm -f "$f"; exit $rc' % w["agent"])
-        r = subprocess.run(["runuser", "-l", "openclaw", "-c", script], input=msg.encode(),
+                  '--message-file "$f" --json --timeout 900; rc=$?; rm -f "$f"; exit $rc' % aid)
+        r = subprocess.run(["runuser", "-l", user, "-c", script], input=msg.encode(),
                            capture_output=True, timeout=1000)
     else:
         r = subprocess.run(["runuser", "-l", "hermes", "-c", "hermes chat -Q --oneshot --source tool --query-file -"],
