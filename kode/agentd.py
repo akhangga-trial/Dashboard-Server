@@ -5011,7 +5011,7 @@ def op_anggaran(req):
 
 
 def ang_find(key):
-    if not isinstance(key, str) or not re.match(r"^[a-z]+(:[a-z0-9_-]{1,40})?$", key):
+    if not isinstance(key, str) or not re.match(r"^[a-z]+(:([a-z][a-z0-9]{0,15}~)?[a-z0-9_-]{1,40})?$", key):
         raise Err("agent tidak dikenal")
     p = next((x for x in ang_positions() if x["key"] == key), None)
     if not p:
