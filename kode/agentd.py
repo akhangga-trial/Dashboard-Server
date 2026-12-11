@@ -5075,10 +5075,78 @@ def ang_providers():
         if ws:
             out.append({"name": "%s (langganan)" % (prov.capitalize() or "Anthropic"), "via": "dibaca lewat Hermes",
                         "windows": ws})
-    for ok, e in par(oc, hm):
+    def anth():
+        # Batas tiap login Claude Code (koordinator, OpenClaw pusat, unit), lewat perintah resmi
+        # `claude -p /usage` milik user itu. Login yang sama (jendela dan waktu reset identik) digabung.
+        cards = {}
+        for user, who in claude_logins():
+            try:
+                ws = claude_usage(user)
+            except Exception as e:
+                print("anggaran: batas Claude user %s tidak terbaca: %s" % (user, e), flush=True)
+                continue
+            if ws:
+                key = tuple((w["label"], w["reset_text"]) for w in ws)
+                cards.setdefault(key, {"ws": ws, "who": []})["who"].append(who)
+        for c in cards.values():
+            out.append({"name": "Anthropic · Claude (langganan)", "via": "dipakai " + ", ".join(c["who"]),
+                        "windows": c["ws"]})
+    for ok, e in par(oc, hm, anth):
         if not ok:
             print("anggaran: batas penyedia tidak terbaca: %r" % (e,), flush=True)
     return out
+
+
+CLAUDE_USAGE_RE = re.compile(r"^Current (session|week \(all models\)|week \(([A-Za-z]+)\)):\s*(\d+)% used(?:\s*·\s*resets (.+))?$")
+
+
+def claude_logins():
+    """User Linux yang memakai Claude Code: koordinator (claude), OpenClaw pusat, dan tiap unit."""
+    names = {}
+    try:
+        for a in get_agents():
+            if a["system"] == "openclaw" and (a.get("main") or a.get("unit_main")):
+                names[agent_user(a)] = a["name"]
+    except Exception:
+        pass
+    out = [("claude", "Claude (koordinator)"), ("openclaw", names.get("openclaw") or "OpenClaw pusat")]
+    out += [(u["user"], names.get(u["user"]) or "unit " + u["label"]) for u in oc_units()]
+    res = []
+    for u, w in out:
+        try:
+            home = pwd.getpwnam(u).pw_dir
+        except KeyError:
+            continue
+        if os.path.exists(os.path.join(home, ".local/bin/claude")):
+            res.append((u, w))
+    return res
+
+
+_cu_cache = {}
+
+
+def claude_usage(user):
+    """Hasil disimpan 10 menit per user (tiap panggilan menyalakan satu proses claude).
+    `claude -p /usage` sebagai user itu: tidak memanggil model. Plugin dimatikan supaya plugin
+    seperti Telegram tidak ikut menyala dan merebut bot dari sesi yang sedang berjalan."""
+    script = ("cd /tmp && exec ~/.local/bin/claude -p /usage --settings '{\"enabledPlugins\":{}}' "
+              "--strict-mcp-config --mcp-config '{\"mcpServers\":{}}'")
+    c = _cu_cache.get(user)
+    if c and time.time() - c[0] < 600:
+        return c[1]
+    r = subprocess.run(["runuser", "-l", user, "-c", script], capture_output=True, timeout=90,
+                       stdin=subprocess.DEVNULL)
+    ws = []
+    for line in r.stdout.decode("utf-8", "replace").splitlines():
+        m = CLAUDE_USAGE_RE.match(line.strip())
+        if not m:
+            continue
+        label = "Jendela 5 jam" if m.group(1) == "session" else ("Mingguan" if not m.group(2) else "Mingguan " + m.group(2))
+        ws.append({"label": label, "used": int(m.group(3)), "reset_text": ("reset " + m.group(4).strip())[:80] if m.group(4) else ""})
+    if not ws and r.returncode != 0:
+        raise Err("kode %d" % r.returncode)
+    _cu_cache[user] = (time.time(), ws)
+    return ws
 
 
 def build_anggaran():
