@@ -374,6 +374,15 @@ Menghapus gateway dari dashboard tidak mengubah gateway-nya.
 
 ## 10. Memperbarui dashboard
 
+Paling mudah: **Pemasangan › Dashboard › Perbarui sekarang**. Dashboard menampilkan versi terpasang, versi
+terbaru di GitHub, dan daftar perubahannya. Tombol itu mengambil commit terbaru cabang yang sama dari repo
+tempat Anda memasang (hanya maju lurus; ditolak bila ada perubahan lokal), menjalankan `install.sh`, lalu
+memeriksa layanannya. Bila gagal, versi sebelumnya dipasang lagi. Tombol ini hanya ada bila dashboard
+dipasang dari folder hasil `git clone` milik root (dicatat `install.sh` di `/etc/server-dash/repo`).
+Pembaruan menjalankan kode dari repo itu sebagai root, jadi pastikan akun GitHub pemilik repo aman (2FA).
+
+Cara manual:
+
 ```bash
 cd /root/Dashboard-Server
 git pull

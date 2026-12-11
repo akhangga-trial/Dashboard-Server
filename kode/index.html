@@ -1907,11 +1907,50 @@ function gwSection(box,only,onList){
   }
   load();draw(null);
 }
+/* Versi dashboard dan tombol Perbarui (git pull + install.sh lewat layanan pemasang, dengan pemulihan otomatis). */
+function dashVerSection(box){
+  var p=h('div','panel');box.textContent='';box.appendChild(p);
+  function draw(v){
+    p.textContent='';
+    if(!v.repo){p.appendChild(h('p','note','Dashboard ini dipasang tanpa repo git yang tercatat, jadi pembaruannya manual (INSTALL.md bagian 10). Pasang ulang sekali dari folder hasil git clone supaya tombol Perbarui tersedia.'));return}
+    var top=h('div','bar');top.style.marginTop='0';
+    top.appendChild(h('strong',null,'Versi '+v.local.slice(0,7)));
+    var up=v.latest&&v.latest!==v.local;
+    top.appendChild(h('span','pill '+(v.error?'off':up?'lock':'on'),v.error?'Tidak bisa diperiksa':up?(v.behind?v.behind+' pembaruan':'Ada pembaruan'):'Terbaru'));
+    p.appendChild(top);
+    p.appendChild(h('p','note',v.local_title+' · '+dateStr(v.local_time)+' · cabang '+v.branch+' · '+v.url));
+    if(v.error)p.appendChild(h('p','msg err',v.error));
+    if(v.dirty)p.appendChild(h('p','msg err','Ada perubahan lokal di '+v.repo+'; pembaruan otomatis ditolak sampai perubahan itu disimpan atau dibuang.'));
+    if(up&&v.commits.length){p.appendChild(h('div','sub3','Perubahan baru'));var ul=h('ul');
+      v.commits.forEach(function(c){ul.appendChild(h('li',null,c.sha+' · '+c.title))});p.appendChild(ul)}
+    var bar=h('div','bar'),ub=h('button','btn',up?'Perbarui sekarang':'Periksa dan perbarui'),cb=h('button','btn sec','Periksa lagi'),m=h('span','msg'),out=h('pre','cmd');out.hidden=true;out.style.maxHeight='320px';
+    cb.onclick=function(){load(true)};
+    ub.onclick=function(){
+      if(!confirmBox(ub,'Yakin? Layanan dashboard dimulai ulang dan Anda perlu login lagi'))return;
+      ub.disabled=true;cb.disabled=true;m.className='msg';m.textContent='Memulai…';
+      api('/api/install',{kind:'dashboard'}).then(function(r){var jid=r.job.id,miss=0;out.hidden=false;m.textContent='Berjalan…';
+        (function tick(){api('/api/install/job?id='+encodeURIComponent(jid)).then(function(x){var j=x.job;miss=0;
+          out.textContent=j.log.length?j.log.join('\n'):'Menunggu keluaran…';out.scrollTop=out.scrollHeight;
+          if(j.state==='running'){setTimeout(tick,2000);return}
+          m.className='msg '+(j.state==='ok'?'ok':'err');m.textContent=j.state==='ok'?'Selesai. Muat ulang halaman (bila diminta, login lagi).':'Gagal; lihat log. Versi sebelumnya dipulihkan bila sempat terpasang.';
+          ub.disabled=false;cb.disabled=false})
+        .catch(function(){if(++miss>45){m.className='msg err';m.textContent='Dashboard belum menjawab. Muat ulang halaman dan login lagi.';return}
+          m.className='msg';m.textContent='Layanan dashboard sedang dimulai ulang… (bila lama, muat ulang halaman dan login lagi)';setTimeout(tick,3000)})})();
+      }).catch(function(e){m.className='msg err';m.textContent=emsg(e);ub.disabled=false;cb.disabled=false});
+    };
+    if(!v.dirty)bar.appendChild(ub);bar.appendChild(cb);bar.appendChild(m);p.appendChild(bar);p.appendChild(out);
+    p.appendChild(h('p','note','Pembaruan mengambil kode terbaru dari repo di atas, memasangnya dengan install.sh, lalu memeriksa layanannya; bila gagal, versi sebelumnya dipasang lagi. Data, pengaturan, password, dan tiket tidak berubah.'));
+  }
+  function load(fresh){p.textContent='';p.appendChild(h('p','note','Memeriksa versi…'));
+    api('/api/dashboard-versi'+(fresh?'?refresh=1':'')).then(draw).catch(function(e){loadErr(p,e)})}
+  load(false);
+}
 function pasangView(){
   var box=$('vPasang');box.textContent='';
   box.appendChild(h('p','note','Pasang alat yang dibutuhkan server dan agent, serta skill tambahan untuk agent. Dari sini hanya resep tetap yang bisa dijalankan, satu pemasangan dalam satu waktu. Arahkan kursor ke kotak untuk melihat keterangannya, klik untuk memasang.'));
   var th=h('h2',null,'Alat server '),cnt=h('span','muted');cnt.style.cssText='font:500 11px var(--mono);letter-spacing:.06em;text-transform:none';th.appendChild(cnt);
   var liveHome=h('div'),toolsOut=h('div'),skBox=h('div'),histBox=h('div'),agBox=h('div');
+  var dvBox=h('div');box.appendChild(h('h2',null,'Dashboard'));box.appendChild(dvBox);dashVerSection(dvBox);
   box.appendChild(h('h2',null,'Agent'));box.appendChild(agBox);agentSection(agBox);
   box.appendChild(th);box.appendChild(liveHome);box.appendChild(toolsOut);
   box.appendChild(h('h2',null,'Skill agent'));box.appendChild(skBox);

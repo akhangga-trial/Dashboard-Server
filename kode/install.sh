@@ -132,6 +132,15 @@ ReadWritePaths=/var/lib/server-dash-papan/upload
 WantedBy=multi-user.target
 EOF
 
+# Catat folder repo supaya dashboard bisa memperbarui dirinya (Pemasangan > Dashboard). Hanya repo git
+# milik root yang dicatat; dashboard yang dipasang dari salinan biasa diperbarui manual.
+REPO="$(cd "$SRC/.." && pwd)"
+if [ -d "$REPO/.git" ] && [ "$(stat -c %u "$REPO/.git")" = 0 ]; then
+  printf '%s\n' "$REPO" > /etc/server-dash/repo.tmp && chmod 644 /etc/server-dash/repo.tmp && mv /etc/server-dash/repo.tmp /etc/server-dash/repo
+else
+  rm -f /etc/server-dash/repo
+fi
+
 systemctl daemon-reload
 systemctl enable server-dash-collector.service server-dash-agentd.service server-dash-web.service >/dev/null 2>&1
 systemctl restart server-dash-agentd.service server-dash-web.service

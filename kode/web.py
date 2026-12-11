@@ -744,6 +744,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply(dict({"op": path[5:]}, **swr_flags(q)))
             return
+        if path == "/api/dashboard-versi":
+            if self.need_ctl():
+                self.ctl_reply(dict({"op": "dash_ver"}, **swr_flags(q)))
+            return
         if path == "/api/gateway":
             if self.need_ctl():
                 self.ctl_reply({"op": "gw_list"})

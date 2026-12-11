@@ -3051,9 +3051,78 @@ def op_install_job(req):
     return {"job": job_info(jid)}
 
 
+DASH_REPO_FILE = os.environ.get("SD_REPO_FILE", "/etc/server-dash/repo")
+dverstate = new_state()
+
+
+def git_ro(repo, *args, timeout=20):
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "GIT_TERMINAL_PROMPT": "0", "LANG": "C.UTF-8"}
+    r = subprocess.run(["git", "-c", "safe.directory=" + repo, "-C", repo] + list(args), capture_output=True,
+                       timeout=timeout, env=env, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise Err("git: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
+    return r.stdout.decode("utf-8", "replace").strip()
+
+
+def dash_repo():
+    try:
+        with open(DASH_REPO_FILE) as f:
+            repo = f.readline().strip()
+    except OSError:
+        return None
+    if not repo.startswith("/") or not os.path.isdir(os.path.join(repo, ".git")):
+        return None
+    return repo
+
+
+def build_dash_ver():
+    repo = dash_repo()
+    if not repo:
+        return {"repo": None}
+    out = {"repo": repo}
+    head = git_ro(repo, "log", "-1", "--format=%H%x1f%ct%x1f%s")
+    h, t, subj = head.split("\x1f", 2)
+    branch = git_ro(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    url = git_ro(repo, "remote", "get-url", "origin")
+    dirty = bool(git_ro(repo, "status", "--porcelain", "--untracked-files=no"))
+    out.update(local=h, local_time=int(t), local_title=subj, branch=branch, url=re.sub(r"//[^/@]*@", "//", url),
+               dirty=dirty, latest=None, commits=[], behind=None, error="")
+    try:
+        ls = git_ro(repo, "ls-remote", "origin", "refs/heads/" + branch, timeout=30)
+        latest = ls.split()[0] if ls else None
+        out["latest"] = latest
+        if latest and latest != h:
+            m = re.match(r"^(?:https://github\.com/|git@github\.com:)([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url)
+            if m:
+                import urllib.request
+                api = "https://api.github.com/repos/%s/%s/compare/%s...%s" % (m.group(1), m.group(2), h, latest)
+                rq = urllib.request.Request(api, headers={"Accept": "application/vnd.github+json",
+                                                          "User-Agent": "server-dashboard"})
+                with urllib.request.urlopen(rq, timeout=20) as r:
+                    cmp_ = json.loads(r.read(4 * 1024 * 1024).decode("utf-8"))
+                out["behind"] = cmp_.get("ahead_by")
+                out["commits"] = [{"sha": c["sha"][:7], "title": (c["commit"]["message"].split("\n")[0])[:200],
+                                   "date": c["commit"]["committer"]["date"]}
+                                  for c in reversed(cmp_.get("commits") or [])][:60]
+        elif latest == h:
+            out["behind"] = 0
+    except Exception as e:
+        out["error"] = "versi terbaru tidak bisa diperiksa: %s" % str(e)[:200]
+    return out
+
+
+def op_dash_ver(req):
+    return cached(dverstate, build_dash_ver, 600, req)
+
+
 def op_install_start(req):
     kind = req.get("kind")
-    if kind == "tool":
+    if kind == "dashboard":
+        if not dash_repo():
+            raise Err("dashboard ini dipasang tanpa repo git yang tercatat; perbarui manual (INSTALL.md bagian 10)")
+        job_req = {"kind": "dashboard", "label": "Perbarui dashboard"}
+        dverstate["dirty"] = True
+    elif kind == "tool":
         t = installer.TOOL.get(req.get("tool"))
         if not t:
             raise Err("alat tidak dikenal")
@@ -5569,6 +5638,7 @@ def modul_loop():
 
 
 OPS.update({"modul": op_modul, "modul_post": op_modul_post})
+OPS.update({"dash_ver": op_dash_ver})
 OPS.update({"gw_list": sambung.op_list, "gw_save": sambung.op_save, "gw_remove": sambung.op_remove,
             "gw_test": sambung.op_test})
 

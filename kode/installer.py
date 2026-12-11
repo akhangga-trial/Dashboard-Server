@@ -302,12 +302,42 @@ def skill_cmd(req):
     return None
 
 
+# Perbarui dashboard dari repo git yang dicatat install.sh (/etc/server-dash/repo): ambil commit terbaru
+# cabang yang sama (hanya maju lurus, tanpa menimpa perubahan lokal), pasang dengan install.sh, lalu
+# periksa layanannya. Bila gagal, kembali ke commit lama dan pasang ulang versi lama.
+DASH_UPDATE = r"""set -uo pipefail
+R=$(head -n1 /etc/server-dash/repo 2>/dev/null) || { echo "Lokasi repo dashboard tidak tercatat."; exit 1; }
+cd "$R" || exit 1
+[ -d .git ] && [ "$(stat -c %u .git)" = 0 ] || { echo "Folder $R bukan repo git milik root."; exit 1; }
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "Ada perubahan lokal di $R. Simpan atau buang dulu (git status), lalu ulangi."; exit 1
+fi
+OLD=$(git rev-parse HEAD); BR=$(git rev-parse --abbrev-ref HEAD)
+echo "Versi terpasang: $(git log -1 --format='%h %s' HEAD)"
+git fetch -q origin "$BR" || { echo "Gagal mengambil pembaruan dari $(git remote get-url origin)."; exit 1; }
+NEW=$(git rev-parse FETCH_HEAD)
+if [ "$OLD" = "$NEW" ]; then echo "Sudah versi terbaru."; exit 0; fi
+echo "Perubahan:"; git log --format='  %h %s' "$OLD..$NEW" | head -60
+git merge -q --ff-only "$NEW" || { echo "Riwayat repo bercabang dari GitHub; perbarui manual."; exit 1; }
+echo "Memasang $(git rev-parse --short HEAD). Layanan web dimulai ulang, login lagi setelah selesai."
+if bash kode/install.sh; then
+  sleep 5
+  if systemctl is-active -q server-dash-agentd server-dash-web; then echo "Diperbarui ke $(git log -1 --format='%h %s')."; exit 0; fi
+fi
+echo "Pembaruan gagal; memulihkan versi sebelumnya ($(git rev-parse --short "$OLD"))."
+git reset -q --hard "$OLD" && bash kode/install.sh
+exit 1
+"""
+
+
 def plan(req):
     """Langkah untuk satu permintaan, atau None bila tidak sah. Dipakai juga oleh agentd."""
     if req.get("kind") == "tool" and req.get("tool") in TOOL:
         return TOOL[req["tool"]]["steps"]
     if req.get("kind") == "update" and req.get("tool") in TOOL:
         return TOOL[req["tool"]].get("update")
+    if req.get("kind") == "dashboard":
+        return [(None, DASH_UPDATE)]
     if req.get("kind") == "skill":
         c = skill_cmd(req)
         return [c] if c else None
