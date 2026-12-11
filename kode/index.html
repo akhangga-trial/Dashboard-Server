@@ -1659,7 +1659,7 @@ function logo(id,name){
 /* Ubin: logo, nama di bawah, titik status di pojok, keterangan muncul saat kursor di atasnya. */
 function tile(o){
   var b=h('button','tile');b.type='button';b.setAttribute('aria-pressed','false');
-  b.appendChild(logo(o.id,o.name));b.appendChild(h('span','nm',o.name));
+  b.appendChild(logo(o.logo||o.id,o.name));b.appendChild(h('span','nm',o.name));
   if(o.sub)b.appendChild(h('span','ver',o.sub));
   if(o.st){var s=h('span','st '+o.st);b.appendChild(s)}
   if(o.badge)b.appendChild(h('span','pill bdg '+o.badge[1],o.badge[0]));
@@ -1712,17 +1712,20 @@ var AGENTS=[
   {id:'claude',name:'Claude Code',desc:'Koordinator: punya ruang kerja sendiri di Papan Tugas dan bisa memberi tugas ke '+AN.o+', '+AN.h+', dan agent lain.'},
   {id:'openclaw',name:'OpenClaw',desc:''+AN.o+' dan timnya, dan ruang kerjanya.',link:'#agent'},
   {id:'hermes',name:'Hermes',desc:''+AN.h+' dan timnya, dan ruang kerjanya.',link:'#agent'},
+  {id:'gw-hermes',logo:'hermes',name:'Hermes Gateway',desc:'Sambungkan Hermes yang sudah terpasang di user lain atau di server lain, cukup dengan alamat dan API key.',gw:'hermes'},
+  {id:'gw-openclaw',logo:'openclaw',name:'OpenClaw Gateway',desc:'Sambungkan OpenClaw yang sudah terpasang di user lain atau di server lain, cukup dengan alamat dan token.',gw:'openclaw'},
   {id:'codex',name:'Codex CLI',desc:'Agent coding dari OpenAI.',cli:1},
   {id:'gemini',name:'Gemini CLI',desc:'Agent dari Google.',cli:1},
   {id:'opencode',name:'OpenCode',desc:'Agent sumber terbuka, bisa dengan model gratis.',cli:1},
   {id:'antigravity',name:'Antigravity',desc:'CLI resmi Google (agy).',cli:1},
   {id:'muse',name:'Muse',desc:'Muse dari Meta. Menunggu tersedia resmi di Indonesia.',soon:2}];
 function agentSection(box,only){
-  var grid=h('div','tiles'),panel=h('div'),open=only||null,rt=null,cli=null;box.appendChild(grid);box.appendChild(panel);if(only)grid.hidden=true;
-  function draw(){
+  var grid=h('div','tiles'),panel=h('div'),open=only||null,rt=null,cli=null,gws=null;box.appendChild(grid);box.appendChild(panel);if(only)grid.hidden=true;
+  function draw(){drawGrid();drawPanel()}
+  function drawGrid(){
     grid.textContent='';
     AGENTS.forEach(function(a){
-      var o={id:a.id,name:a.name,desc:a.desc,title:a.name};
+      var o={id:a.id,logo:a.logo,name:a.name,desc:a.desc,title:a.name};
       if(a.id==='claude'){var c=rt&&rt.claude;
         if(!c){o.sub='memeriksa…'}
         else if(!c.installed){o.st='off';o.stLabel='Belum terpasang';o.sub='belum terpasang'}
@@ -1731,12 +1734,15 @@ function agentSection(box,only){
         if(!c2){o.sub='memeriksa…'}
         else if(!c2.installed){o.st='off';o.stLabel='Belum terpasang';o.sub='belum terpasang'}
         else{var ok2=c2.login.ok&&c2.cfg.ws;o.st=ok2?'on':'lock';o.stLabel=ok2?'Siap':'Lanjutkan penyiapan';o.sub=c2.version?'v'+c2.version:'terpasang'}}
+      else if(a.gw){var n=gws?gws.filter(function(g){return g.kind===a.gw}):null,bad=n&&n.some(function(g){return g.ok===false});
+        if(!n){o.sub='memeriksa…'}
+        else if(!n.length){o.st='off';o.stLabel='Belum tersambung';o.sub='belum tersambung'}
+        else{o.st=bad?'lock':'on';o.stLabel=bad?'Ada yang gagal':'Tersambung';o.sub=n.length+' gateway'}}
       else if(a.soon){o.st='off';o.stLabel=a.soon===2?'Menunggu resmi':'Segera';o.badge=[a.soon===2?'menunggu':'segera','off']}
       else{o.st='on';o.stLabel='Terpasang';o.sub='terpasang'}
       var b=tile(o);b.setAttribute('aria-pressed',open===a.id?'true':'false');
       b.onclick=function(){open=open===a.id?null:a.id;draw()};grid.appendChild(b);
     });
-    drawPanel();
   }
   function row(k,v,cls){var r=h('div','agkv');r.appendChild(h('span','muted',k));r.appendChild(h('span',cls||null,v));return r}
   function drawPanel(){
@@ -1745,6 +1751,7 @@ function agentSection(box,only){
     p.appendChild(h('h3',null,a.name));p.appendChild(h('p','desc',a.desc));
     if(a.link){var l=h('a','btn sec','Buka tab Agent');l.href=a.link;l.onclick=function(e){e.preventDefault();showTab('agents')};p.appendChild(l);return}
     if(a.cli){cliWizard(p,a.id);return}
+    if(a.gw){var gb=h('div');p.appendChild(gb);gwSection(gb,a.gw,function(list){gws=list;drawGrid()});return}
     if(a.soon){p.appendChild(h('p','note',a.soon===2?'Belum bisa dipasang: menunggu rilis resmi.':'Wizard pemasangan (Pasang → Login → Peran → Ruang kerja → Batasan → Uji) menyusul di putaran berikutnya.'));return}
     var c=rt&&rt.claude;if(!c){p.appendChild(h('p','note','Memeriksa…'));return}
     if(!c.installed){p.appendChild(h('p','msg err','Claude Code belum terpasang di user '+(c.user||'claude')+'.'));return}
@@ -1834,22 +1841,24 @@ function agentSection(box,only){
     if(c.cfg.ws){var pb=h('a','btn sec','Buka ruang kerja '+c.main);pb.href='#papan';pb.onclick=function(e){e.preventDefault();PP.ws=id;PP.col='';showTab('papan')};p.appendChild(pb)}
   }
   draw();load(false);loadCli();
+  api('/api/gateway').then(function(r){gws=r.gateways;drawGrid()}).catch(function(){gws=[];drawGrid()});
 }
 
 var pasangTimer=null;
 var SKILL_IDEAS=['pdf','browser','github','web search','excel','image','youtube','notion'];
 var ST_LABEL={on:'Terpasang',upd:'Ada versi baru',lock:'Sebagian',off:'Belum terpasang',bad:'Belum bisa dipasang',run:'Sedang dipasang'};
 /* Gateway tersambung: Hermes / OpenClaw yang sudah terpasang di user atau server lain, lewat alamat + token. */
-function gwSection(box){
+function gwSection(box,only,onList){
   box.textContent='';
-  box.appendChild(h('p','note','Sambungkan Hermes Gateway atau OpenClaw Gateway yang sudah terpasang di user lain atau di server lain, cukup dengan alamat dan token. Agent-nya muncul di menu Agent: chat bisa dipakai, dan untuk OpenClaw kartu peran serta berkas aturannya bisa diubah. Model, MCP, skill, dan log tetap diatur di gateway itu sendiri. Token disimpan hanya di server ini (dibaca root) dan tidak pernah ditampilkan lagi.'));
+  box.appendChild(h('p','note',(only==='hermes'?'Agent-nya muncul di menu Agent dan bisa diajak chat.':'Semua agent di gateway itu muncul di menu Agent: chat bisa dipakai, kartu peran dan berkas aturannya bisa diubah.')+' Model, MCP, skill, dan log tetap diatur di gateway itu sendiri. Token disimpan hanya di server ini (dibaca root) dan tidak pernah ditampilkan lagi.'));
   var list=h('div'),form=h('div','panel');box.appendChild(list);box.appendChild(form);
   function load(){
     list.textContent='';list.appendChild(h('p','note','Memuat…'));
     api('/api/gateway').then(function(r){
-      list.textContent='';
-      if(!r.gateways.length){list.appendChild(h('p','note','Belum ada gateway tersambung.'));return}
-      r.gateways.forEach(function(g){
+      list.textContent='';if(onList)onList(r.gateways);
+      var gs=r.gateways.filter(function(g){return !only||g.kind===only});
+      if(!gs.length){list.appendChild(h('p','note','Belum ada gateway tersambung.'));return}
+      gs.forEach(function(g){
         var p=h('div','panel'),top=h('div','bar');top.style.marginTop='0';
         top.appendChild(h('strong',null,g.label));top.appendChild(h('span','tag',g.kind_label));
         top.appendChild(h('span','pill '+(g.ok===false?'bad':g.ok?'on':'off'),g.ok===false?'Gagal':g.ok?'Tersambung':'Belum dicek'));
@@ -1868,8 +1877,8 @@ function gwSection(box){
   function fld(lbl,hint,el){var w=h('div','field'),l=h('label',null,lbl);w.appendChild(l);if(hint)w.appendChild(h('div','hint',hint));w.appendChild(el);return w}
   function draw(g){
     form.textContent='';
-    form.appendChild(h('h3',null,g?'Ubah '+g.label:'Sambungkan gateway'));
-    var kind=selBox([['hermes','Hermes Gateway'],['openclaw','OpenClaw Gateway']],'Jenis gateway');if(g){kind.value=g.kind;kind.disabled=true}
+    form.appendChild(h('h3',null,g?'Ubah '+g.label:'Sambungkan '+(only==='openclaw'?'OpenClaw Gateway':only==='hermes'?'Hermes Gateway':'gateway')));
+    var kind=selBox([['hermes','Hermes Gateway'],['openclaw','OpenClaw Gateway']],'Jenis gateway');if(g||only){kind.value=g?g.kind:only;kind.disabled=true}
     var nm=h('input');nm.maxLength=40;nm.placeholder='mis. Hermes kantor';if(g)nm.value=g.label;
     var key=h('input');key.maxLength=16;key.placeholder='mis. kantor';if(g){key.value=g.key;key.disabled=true}
     var url=h('input');url.placeholder='http://127.0.0.1:8642';if(g)url.value=g.url;
@@ -1880,7 +1889,7 @@ function gwSection(box){
       how.textContent=oc?'OpenClaw: alamat WebSocket gateway (ws:// atau wss://) dan token gateway (gateway.auth.token di openclaw.json milik gateway itu; lihat dengan: openclaw config get gateway.auth.token). Server ini butuh perintah openclaw terpasang.'
         :'Hermes: nyalakan API server di gateway Hermes itu (platforms.api_server.enabled: true di config.yaml, kunci di API_SERVER_KEY), lalu isi alamatnya (bawaan port 8642) dan kuncinya.'}
     kind.onchange=hint;hint();
-    form.appendChild(fld('Jenis',null,kind));form.appendChild(how);
+    if(only)form.appendChild(how);else{form.appendChild(fld('Jenis',null,kind));form.appendChild(how)}
     form.appendChild(fld('Nama tampilan',null,nm));
     form.appendChild(fld('Kode','huruf kecil/angka, dipakai di id agent (kode@agent)',key));
     form.appendChild(fld('Alamat',null,url));
@@ -1904,7 +1913,6 @@ function pasangView(){
   var th=h('h2',null,'Alat server '),cnt=h('span','muted');cnt.style.cssText='font:500 11px var(--mono);letter-spacing:.06em;text-transform:none';th.appendChild(cnt);
   var liveHome=h('div'),toolsOut=h('div'),skBox=h('div'),histBox=h('div'),agBox=h('div');
   box.appendChild(h('h2',null,'Agent'));box.appendChild(agBox);agentSection(agBox);
-  var gwBox=h('div');box.appendChild(h('h2',null,'Gateway tersambung'));box.appendChild(gwBox);gwSection(gwBox);
   box.appendChild(th);box.appendChild(liveHome);box.appendChild(toolsOut);
   box.appendChild(h('h2',null,'Skill agent'));box.appendChild(skBox);
   box.appendChild(h('h2',null,'Riwayat pemasangan'));box.appendChild(histBox);
