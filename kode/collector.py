@@ -100,10 +100,15 @@ def user_unit(user, unit):
     except KeyError:
         return {"running": False}
     base = "/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/%s" % (uid, uid, unit)
-    procs = read(base + "/cgroup.procs")
-    if not procs or not procs.strip():
+    # Hitung juga sub-cgroup (OpenClaw baru menaruh prosesnya di <layanan>/gateway).
+    ev = read(base + "/cgroup.events") or ""
+    if "populated 1" not in ev:
         return {"running": False}
-    info = {"running": True, "procs": len(procs.split())}
+    n = 0
+    for d, _, fs in os.walk(base):
+        if "cgroup.procs" in fs:
+            n += len((read(os.path.join(d, "cgroup.procs")) or "").split())
+    info = {"running": True, "procs": n}
     cur = read(base + "/memory.current")
     if cur:
         info["mem"] = int(cur)

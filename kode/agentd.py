@@ -153,9 +153,11 @@ def agent_running(a):
 def unit_running(user, unit):
     try:
         uid = pwd.getpwnam(user).pw_uid
-        p = "/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/%s/cgroup.procs" % (uid, uid, unit)
+        # cgroup.events "populated 1" juga menghitung sub-cgroup: OpenClaw baru menaruh prosesnya
+        # di .../openclaw-gateway.service/gateway, sehingga cgroup.procs layanan itu sendiri kosong.
+        p = "/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/%s/cgroup.events" % (uid, uid, unit)
         with open(p) as f:
-            return bool(f.read().strip())
+            return "populated 1" in f.read()
     except (OSError, KeyError):
         return False
 
