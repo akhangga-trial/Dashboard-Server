@@ -64,7 +64,7 @@ SYSTEMS = {
 #   [{"key": "yhc", "label": "YHC", "user": "yhc", "unit": "openclaw-gateway.service"}]
 # Di dashboard, agent unit tetap bersistem "openclaw" dengan id "<key>~<id asli>", sesi
 # "<key>~agent:..." dan tugas terjadwal "<key>~<id>". OpenClaw pusat (user openclaw) tanpa awalan.
-# Pengaturan unit (model, MCP, skill, membuat/mengarsipkan agent) tidak lewat dashboard.
+# Pengaturan unit lewat skrip unit (MCP, skill, membuat/mengarsipkan agent); model boleh dari dashboard.
 UNITS_FILE = os.environ.get("SD_UNITS", "/var/lib/server-dash/units.json")
 UNIT_KEY_RE = re.compile(r"^[a-z][a-z0-9]{0,15}$")
 UNIT_SEP = "~"
@@ -1244,9 +1244,9 @@ def op_usage(req):
     return swr(ustate, build_usage, USAGE_TTL, bool(req.get("refresh")))
 
 
-def build_models():
+def build_models(unit=""):
     try:
-        d = first_json(oc_cli("openclaw models list --json", timeout=90).stdout)
+        d = first_json(oc_cli("openclaw models list --json", timeout=90, unit=unit).stdout)
         lst = [{"id": m["key"], "name": str(m.get("name") or m["key"])} for m in d.get("models") or []
                if m.get("available") and isinstance(m.get("key"), str) and MODEL_RE.match(m["key"])]
     except Exception:
@@ -1256,14 +1256,24 @@ def build_models():
     return lst
 
 
-def oc_models():
-    return swr(mstate, build_models, 3600)
+_unit_mstate = {}
 
 
-def oc_entry_fallbacks(aid):
+def oc_models(unit=""):
+    """Model yang tersedia untuk login instance itu (tiap unit bisa punya akun dan paket berbeda)."""
+    if not unit:
+        return swr(mstate, build_models, 3600)
+    st = _unit_mstate.setdefault(unit, new_state())
+    if mstate.get("dirty"):
+        st["dirty"] = st["data"] is not None
+    return swr(st, lambda: build_models(unit), 3600)
+
+
+def oc_entry_fallbacks(aid, unit=""):
     """Model cadangan milik agent OpenClaw ini sendiri (agents.entries.<id>.model.fallbacks)."""
     try:
-        c = json.loads(read_file("openclaw", OC_CONF) or "{}")
+        i = oc_inst(unit)
+        c = json.loads(read_file(i["user"], i["home"] + "/openclaw.json") or "{}")
         m = ((c.get("agents") or {}).get("entries") or {}).get(aid, {}).get("model")
     except (ValueError, Err, AttributeError):
         return []
@@ -1276,10 +1286,10 @@ OC_FB_LABEL = {"fb1": "Model cadangan 1 (dipakai bila model utama kena limit ata
 
 
 def model_targets(a):
-    pusat_only(a, "Model")
     if a["system"] == "openclaw":
-        opts = list(oc_models())
-        fb = oc_entry_fallbacks(a["id"])
+        unit = a.get("unit_key") or ""
+        opts = list(oc_models(unit))
+        fb = oc_entry_fallbacks(oid(a), unit)
         ts = [{"target": "agent", "label": "Model utama agent ini", "current": a["model"], "options": opts}]
         for i, t in enumerate(("fb1", "fb2")):
             ts.append({"target": t, "label": OC_FB_LABEL[t], "current": fb[i] if len(fb) > i else "",
@@ -1338,7 +1348,8 @@ def op_model_set(req):
         elif a["system"] == "openclaw":
             # Bentuk objek {primary, fallbacks} supaya cadangan milik agent ini ikut tersimpan
             # (OpenClaw: agents.entries.<id>.model.fallbacks; [] = tanpa cadangan).
-            prim, fb = a["model"], oc_entry_fallbacks(a["id"])
+            unit = a.get("unit_key") or ""
+            prim, fb = a["model"], oc_entry_fallbacks(oid(a), unit)
             if target == "agent":
                 prim = model
             else:
@@ -1350,8 +1361,8 @@ def op_model_set(req):
             for m in fb:
                 if m and m != prim and m not in clean:
                     clean.append(m)
-            patch = json.dumps({"agents": {"entries": {a["id"]: {"model": {"primary": prim, "fallbacks": clean}}}}})
-            r = oc_cli("openclaw config patch --stdin", patch.encode("utf-8"), 120)
+            patch = json.dumps({"agents": {"entries": {oid(a): {"model": {"primary": prim, "fallbacks": clean}}}}})
+            r = oc_cli("openclaw config patch --stdin", patch.encode("utf-8"), 120, unit=unit)
         else:
             mkey, _, pkey = HERMES_KEYS[target]
             old_prov = hm_cli("hermes config get " + pkey, timeout=40).stdout.decode("utf-8", "replace").strip().splitlines()

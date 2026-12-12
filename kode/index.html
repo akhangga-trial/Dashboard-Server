@@ -1314,8 +1314,7 @@ function agentDetail(a){
 
     body.appendChild(h('h2',null,'Model'));
     if(d.remote)body.appendChild(h('p','note','Model '+d.name+': '+(d.model||'bawaan gateway')+'. Agent ini tersambung dari gateway '+d.remote_label+'; model, MCP, dan skill diatur di gateway itu sendiri, bukan dari dashboard ini.'));
-    else if(d.unit)body.appendChild(h('p','note','Model '+d.name+': '+(d.model||'bawaan unit')+'. Model, MCP, dan skill agent unit '+d.unit_label+' diatur lewat skrip unit, bukan dari dashboard.'));
-    else modelPanel(d,body);
+    else{if(d.unit)body.appendChild(h('p','note','Pilihan model mengikuti akun yang login di unit '+d.unit_label+' (paketnya bisa berbeda dari pusat). MCP dan skill agent unit tetap diatur lewat skrip unit.'));modelPanel(d,body)}
 
     body.appendChild(h('h2',null,'Pemakaian token'));
     if(d.remote)body.appendChild(h('p','note','Pemakaian token agent gateway tersambung belum dihitung di dashboard ini.'));
