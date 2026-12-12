@@ -531,6 +531,10 @@ def notify(ev, text, ws=None):
             del d["items"][:-300]
             feed_save(d)
     route = ("ws:" + ws) if (ws and k["bot"] == "ruang" and ws in WS) else ("openclaw" if k["bot"] == "openclaw" else "hermes")
+    if ev == "koordinator" and k["bot"] == "ruang" and any(w["system"] == "openclaw" for w in WS.values()):
+        # Claude tidak punya bot yang bisa dipakai dashboard: kabarnya lewat bot OpenClaw (agent utama
+        # pusat), bukan bot Hermes, supaya tidak bercampur dengan chat Hermes.
+        route = "openclaw"
     out = [c for c in ("telegram", "email") if c in chans]
     if not out:
         return

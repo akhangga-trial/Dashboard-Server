@@ -3066,7 +3066,7 @@ function setKabar(box){
   box.appendChild(h('h2',null,'Telegram, jam tenang, ringkasan'));
   var g=h('div','card sgrid');
   var bot=sSel([['ruang','Bot agent ruang kerja (bawaan)'],['hermes','Selalu bot Hermes'],['openclaw','Selalu bot OpenClaw']],k.bot);bot.onchange=function(){k.bot=bot.value};
-  g.appendChild(sField('Bot Telegram',bot,'bawaan: kabar persetujuan datang dari bot agent-nya, jadi Anda bisa membalas "setuju C-3" langsung'));
+  g.appendChild(sField('Bot Telegram',bot,'bawaan: kabar persetujuan datang dari bot agent-nya, jadi Anda bisa membalas "setuju C-3" langsung; kabar untuk Claude lewat bot OpenClaw'));
   var gb=sSel([['0','Langsung'],['300','Gabung per 5 menit'],['3600','Gabung per jam']],String(k.gabung));gb.onchange=function(){k.gabung=+gb.value};g.appendChild(sField('Penggabungan',gb));
   var qa=h('div','sf');qa.appendChild(h('label',null,'Jam tenang'));var qr=h('div','bar');qr.style.marginTop='0';
   qr.appendChild(sToggle(k.tenang.aktif,function(v){k.tenang.aktif=v}));var q1=sInput(k.tenang.mulai,'time'),q2=sInput(k.tenang.selesai,'time');q1.style.width=q2.style.width='110px';
