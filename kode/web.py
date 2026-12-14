@@ -861,7 +861,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/gateway/save": "gw_save", "/api/gateway/remove": "gw_remove",
                    "/api/gateway/test": "gw_test",
                    "/api/papan/new": "papan_new", "/api/papan/decide": "papan_decide",
-                   "/api/papan/note": "papan_note", "/api/papan/archive": "papan_archive",
+                   "/api/papan/note": "papan_note", "/api/papan/archive": "papan_archive", "/api/papan/archive-done": "papan_archive_done",
                    "/api/agent-rt/restart": "agent_rt_restart",
                    "/api/agent-cli/login": "agent_cli_login", "/api/agent-cli/save": "agent_cli_save",
                    "/api/agent-cli/test": "agent_cli_test",

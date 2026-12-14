@@ -2706,6 +2706,10 @@ function papanDraw(){
     tb.onclick=function(){PP.col=c[0];papanDraw()};tabs.appendChild(tb);
     var col=h('div','pcol'+(PP.col===c[0]?' cur':'')+' c-'+c[0]);if(PCOLOR[c[0]])col.style.borderTopColor=PCOLOR[c[0]];var hd=h('div','pch');hd.appendChild(h('span',null,c[1]));hd.appendChild(h('span','pn2',String(items.length)));col.appendChild(hd);
     if(!items.length)col.appendChild(h('div','pempty','Kosong'));
+    if(items.length&&(c[0]==='selesai'||c[0]==='batal')){var ab=h('button','btn sec','Arsipkan semua ('+items.length+')'),am=h('span','msg');ab.style.margin='0 0 8px';
+      ab.onclick=function(){if(!confirmBox(ab,'Yakin? Tekan lagi'))return;ab.disabled=true;
+        api('/api/papan/archive-done',{ids:items.map(function(t){return t.id})}).then(function(){papanLoad()}).catch(function(e){ab.disabled=false;am.className='msg err';am.textContent=emsg(e)})};
+      var ar=h('div');ar.appendChild(ab);ar.appendChild(am);col.appendChild(ar)}
     items.forEach(function(t){col.appendChild(pCard(t))});brd.appendChild(col);
   });
   box.appendChild(tabs);box.appendChild(brd);

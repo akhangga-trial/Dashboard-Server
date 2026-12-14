@@ -1330,6 +1330,26 @@ def op_papan_archive(req):
         return {"ok": True}
 
 
+def op_papan_archive_done(req):
+    """Arsipkan sekaligus tiket selesai/batal yang ditampilkan di satu kolom papan."""
+    ids = req.get("ids")
+    if not isinstance(ids, list) or not ids or len(ids) > 2000:
+        raise Err("daftar tiket tidak sah")
+    n = 0
+    with lock:
+        for tid in ids:
+            try:
+                t = find(tid)
+            except Err:
+                continue
+            if t["status"] in ("selesai", "batal") and not t["archived"]:
+                t["archived"] = True
+                log(t, OWNER, "Diarsipkan")
+                n += 1
+        save()
+    return {"ok": True, "n": n}
+
+
 def op_papan_upload(req):
     """Berkas sudah ditulis layanan web di UPLOAD/<tmp>; pindahkan ke lampiran tiket."""
     tmp = req.get("tmp")
@@ -1361,7 +1381,7 @@ def op_papan_upload(req):
 
 DASH_OPS = {"papan": op_papan, "papan_get": op_papan_get, "papan_new": op_papan_new,
             "papan_decide": op_papan_decide, "papan_note": op_papan_note,
-            "papan_archive": op_papan_archive, "papan_upload": op_papan_upload, "papan_fields": op_papan_fields}
+            "papan_archive": op_papan_archive, "papan_archive_done": op_papan_archive_done, "papan_upload": op_papan_upload, "papan_fields": op_papan_fields}
 DASH_READ = {"papan", "papan_get", "struktur", "setelan"}
 
 
