@@ -45,10 +45,15 @@ PAPAN_ID = re.compile(r"^[A-Z]-[0-9]{1,6}$")
 # kode HP. Hermes tidak tahu awalannya (dibuang, diberi tahu lewat
 # X-Forwarded-Prefix); OpenClaw diatur dengan gateway.controlUi.basePath=/openclaw,
 # jadi alamatnya diteruskan utuh dan tanpa header X-Forwarded-* apa pun.
+# Tanda (bukan rahasia) yang ditaruh di halaman Hermes sebagai pengganti token sesi.
+HERMES_FAKE_TOKEN = "lewat-proxy-dashboard"
 PROXIES = {
     "/hermes": {"addr": ("127.0.0.1", int(os.environ.get("SD_HERMES_PORT", "9119"))),
                 "strip": True, "name": "Dashboard Hermes", "unit": "hermes-dashboard",
-                "frame": "SAMEORIGIN"},
+                "frame": "SAMEORIGIN",
+                # Hermes >= 1.0 tidak lagi memberi token sesi lewat halaman; token tetap
+                # (HERMES_DASHBOARD_SESSION_TOKEN=file:...) disisipkan di sini, tidak ke browser.
+                "token_file": os.environ.get("SD_HERMES_TOKEN", "/etc/server-dash-hermes-token")},
     "/openclaw": {"addr": ("127.0.0.1", int(os.environ.get("SD_OPENCLAW_PORT", "18789"))),
                   "strip": False, "name": "OpenClaw Control", "unit": "openclaw-gateway",
                   "frame": None},
@@ -73,7 +78,7 @@ PROXY_MAX_BODY = 64 * 1024 * 1024
 DROP_REQ = {"host", "connection", "keep-alive", "proxy-authorization", "proxy-connection", "te",
             "trailer", "transfer-encoding", "upgrade", "origin", "referer", "cookie", "forwarded",
             "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-prefix",
-            "x-real-ip", "expect"}
+            "x-real-ip", "expect", "x-hermes-session-token"}
 DROP_RES = {"connection", "keep-alive", "strict-transport-security", "x-content-type-options",
             "referrer-policy"}
 
@@ -520,9 +525,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send_body(413, b"Kiriman terlalu besar", "text/plain; charset=utf-8")
 
         target = (self.path[len(prefix):] or "/") if cfg["strip"] else self.path
+        tok = ""
+        if cfg.get("token_file"):
+            # Browser hanya memegang tanda HERMES_FAKE_TOKEN; token asli tetap di server.
+            try:
+                with open(cfg["token_file"], encoding="utf-8") as tf:
+                    tok = tf.read().strip()
+            except OSError:
+                tok = ""
+            if not tok or any(c in tok for c in "\r\n &?#"):
+                tok = ""
+            if tok:
+                target = target.replace("token=" + HERMES_FAKE_TOKEN, "token=" + tok)
         lines = ["%s %s HTTP/1.1" % (self.command, target), "Host: " + host]
         if cfg["strip"]:
             lines.append("X-Forwarded-Prefix: " + prefix)
+        if tok:
+            lines.append("X-Hermes-Session-Token: " + tok)
         for k, v in self.headers.items():
             if k.lower() not in DROP_REQ and "\r" not in v and "\n" not in v:
                 lines.append("%s: %s" % (k, v))
@@ -578,6 +597,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if name not in DROP_RES:
                     out.append(line)
                     framed = framed or name == "x-frame-options"
+            ctype = clen = None
+            for line in out[1:]:
+                k, _, v = line.partition(":")
+                if k.strip().lower() == "content-type":
+                    ctype = v.strip().lower()
+                elif k.strip().lower() == "content-length":
+                    clen = v.strip()
+            if (tok and not switched and self.command == "GET" and ctype and ctype.startswith("text/html")
+                    and clen and clen.isdigit() and int(clen) <= 1024 * 1024):
+                body = rest
+                while len(body) < int(clen):
+                    b = back.recv(65536)
+                    if not b:
+                        break
+                    body += b
+                tag = ('<script>window.__HERMES_SESSION_TOKEN__="%s";</script>' % HERMES_FAKE_TOKEN).encode()
+                i = body.find(b"<head>")
+                body = body[:i + 6] + tag + body[i + 6:] if i >= 0 else tag + body
+                out = [l for l in out if l.partition(":")[0].strip().lower() != "content-length"]
+                out.append("Content-Length: %d" % len(body))
+                rest = body
             if cfg["frame"] and not framed and not switched:
                 out.append("X-Frame-Options: " + cfg["frame"])  # boleh ditempel, hanya oleh halaman ini sendiri
             out += ["X-Content-Type-Options: nosniff", "Referrer-Policy: same-origin",

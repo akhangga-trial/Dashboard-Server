@@ -1271,16 +1271,27 @@ def oc_models(unit=""):
     return swr(st, lambda: build_models(unit), 3600)
 
 
-def oc_entry_fallbacks(aid, unit=""):
-    """Model cadangan milik agent OpenClaw ini sendiri (agents.entries.<id>.model.fallbacks)."""
+def oc_entry_model(aid, unit=""):
+    """(model utama, cadangan) milik agent OpenClaw ini, dibaca langsung dari openclaw.json
+    (agents.entries.<id>.model). Utama "" bila tidak tertulis di sana."""
     try:
         i = oc_inst(unit)
         c = json.loads(read_file(i["user"], i["home"] + "/openclaw.json") or "{}")
         m = ((c.get("agents") or {}).get("entries") or {}).get(aid, {}).get("model")
     except (ValueError, Err, AttributeError):
-        return []
-    fb = m.get("fallbacks") if isinstance(m, dict) else None
-    return [str(x) for x in fb if isinstance(x, str)] if isinstance(fb, list) else []
+        return "", []
+    if isinstance(m, str):
+        return (m if MODEL_RE.match(m) else ""), []
+    if not isinstance(m, dict):
+        return "", []
+    prim = m.get("primary") if isinstance(m.get("primary"), str) and MODEL_RE.match(m.get("primary")) else ""
+    fb = m.get("fallbacks")
+    return prim, ([str(x) for x in fb if isinstance(x, str)] if isinstance(fb, list) else [])
+
+
+def oc_entry_fallbacks(aid, unit=""):
+    """Model cadangan milik agent OpenClaw ini sendiri (agents.entries.<id>.model.fallbacks)."""
+    return oc_entry_model(aid, unit)[1]
 
 
 OC_FB_LABEL = {"fb1": "Model cadangan 1 (dipakai bila model utama kena limit atau gagal)",
@@ -1291,8 +1302,8 @@ def model_targets(a):
     if a["system"] == "openclaw":
         unit = a.get("unit_key") or ""
         opts = list(oc_models(unit))
-        fb = oc_entry_fallbacks(oid(a), unit)
-        ts = [{"target": "agent", "label": "Model utama agent ini", "current": a["model"], "options": opts}]
+        prim, fb = oc_entry_model(oid(a), unit)
+        ts = [{"target": "agent", "label": "Model utama agent ini", "current": prim or a["model"], "options": opts}]
         for i, t in enumerate(("fb1", "fb2")):
             ts.append({"target": t, "label": OC_FB_LABEL[t], "current": fb[i] if len(fb) > i else "",
                        "options": [{"id": "", "name": "Tanpa cadangan"}] + opts})
@@ -1351,7 +1362,10 @@ def op_model_set(req):
             # Bentuk objek {primary, fallbacks} supaya cadangan milik agent ini ikut tersimpan
             # (OpenClaw: agents.entries.<id>.model.fallbacks; [] = tanpa cadangan).
             unit = a.get("unit_key") or ""
-            prim, fb = a["model"], oc_entry_fallbacks(oid(a), unit)
+            # Model utama dibaca dari berkas, bukan dari daftar agent yang bisa basi: kalau tidak,
+            # mengganti cadangan sesudah mengganti model utama menulis ulang model utama yang lama.
+            prim, fb = oc_entry_model(oid(a), unit)
+            prim = prim or a["model"]
             if target == "agent":
                 prim = model
             else:
