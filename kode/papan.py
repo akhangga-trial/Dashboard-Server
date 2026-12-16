@@ -535,6 +535,10 @@ def notify(ev, text, ws=None):
         # Claude tidak punya bot yang bisa dipakai dashboard: kabarnya lewat bot OpenClaw (agent utama
         # pusat), bukan bot Hermes, supaya tidak bercampur dengan chat Hermes.
         route = "openclaw"
+    if not ws and k["bot"] == "ruang" and any(w["system"] == "openclaw" for w in WS.values()):
+        # Kabar umum (anggaran, model cadangan, server, ringkasan harian) lewat bot OpenClaw (Himura),
+        # bukan bot Hermes (Flash): permintaan pemilik 2026-12-16.
+        route = "openclaw"
     out = [c for c in ("telegram", "email") if c in chans]
     if not out:
         return
@@ -856,7 +860,7 @@ def log(t, by, msg, kind=""):
     if kind == "done" or (kind == "no" and msg.startswith("Dibatalkan")):
         w = WS.get(t["ws"], {})
         notify("selesai", "%s %s · %s \"%s\" (%s)%s" % ("✅" if kind == "done" else "✕", w.get("label", t["ws"]), t["id"],
-                                                         t["title"], msg[:300], "\n" + link(t["id"]) if link(t["id"]) else ""))
+                                                         t["title"], msg[:300], "\n" + link(t["id"]) if link(t["id"]) else ""), ws=t["ws"])
     del t["log"][:-LOG_KEEP]
     t["updated"] = time.time()
     # Tiket kiriman koordinator: kabarkan gerakannya kembali ke kotak masuk koordinator.
