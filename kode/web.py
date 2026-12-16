@@ -800,6 +800,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply({"op": "agent_rt", "fresh": q.get("fresh") == "1"})
             return
+        if path == "/api/claude-accts":
+            if self.need_ctl():
+                self.ctl_reply({"op": "claude_accts", "fresh": q.get("fresh") == "1"})
+            return
         if path == "/api/papan/file":
             if self.need_ctl():
                 self.papan_file(q)
@@ -863,6 +867,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/papan/new": "papan_new", "/api/papan/decide": "papan_decide",
                    "/api/papan/note": "papan_note", "/api/papan/archive": "papan_archive", "/api/papan/archive-done": "papan_archive_done",
                    "/api/agent-rt/restart": "agent_rt_restart",
+                   "/api/claude-accts/login": "claude_acct_login", "/api/claude-accts/restart": "claude_acct_restart",
                    "/api/agent-cli/login": "agent_cli_login", "/api/agent-cli/save": "agent_cli_save",
                    "/api/agent-cli/test": "agent_cli_test",
                    "/api/struktur/set": "struktur_set", "/api/papan/fields": "papan_fields",

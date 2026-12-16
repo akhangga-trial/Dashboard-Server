@@ -4380,6 +4380,87 @@ def op_agent_rt_restart(req):
     return {"ok": True}
 
 
+# ---- akun Claude Code per user Linux (koordinator, OpenClaw pusat, unit) ----
+# OpenClaw memakai login Claude Code milik user-nya untuk model Claude (runtime claude-cli).
+# Login bisa diganti dari Pemasangan -> Agent -> Claude Code. Login koordinator (user claude)
+# tidak bisa ditulis agentd (home-nya di luar ReadWritePaths), jadi hanya ditampilkan.
+claude_acct_state = {"t": 0, "data": None}
+
+
+def mask_email(e):
+    if not isinstance(e, str) or "@" not in e:
+        return ""
+    n, _, d = e.partition("@")
+    return (n[:2] + "•" * max(1, min(6, len(n) - 2)) + "@" + d)[:80]
+
+
+def claude_acct(user, who):
+    pw = pwd.getpwnam(user)
+    exe = os.path.join(pw.pw_dir, ".local/bin/claude")
+    d = {"user": user, "who": who, "ok": False, "method": "", "plan": "", "email": "", "until": "",
+         "self": user == CLAUDE_USER}
+    try:
+        a = json.loads(claude_run(pw, [exe, "auth", "status"]).stdout.decode("utf-8", "replace"))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        d["error"] = "status login tidak terbaca"
+        return d
+    d.update(ok=bool(a.get("loggedIn")), method=str(a.get("authMethod") or "")[:40],
+             plan=str(a.get("subscriptionType") or "")[:20], email=mask_email(a.get("email")),
+             until=str(a.get("loginExpiresAt") or "")[:40])
+    return d
+
+
+def op_claude_accts(req):
+    if req.get("fresh") or claude_acct_state["data"] is None or time.time() - claude_acct_state["t"] > 60:
+        insts = {i["user"]: i for i in oc_insts()}
+        logins = claude_logins()
+        res = par(*[(lambda u=u, w=w: claude_acct(u, w)) for u, w in logins])
+        out = []
+        for (u, w), (ok, v) in zip(logins, res):
+            if not ok:
+                v = {"user": u, "who": w, "ok": False, "error": "status login tidak terbaca", "self": u == CLAUDE_USER}
+            if u in insts:
+                v["gw"] = insts[u]["label"]
+            if req.get("fresh") and u != CLAUDE_USER:
+                _cu_cache.pop(u, None)   # kartu batas langganan di Anggaran ikut membaca akun baru
+            out.append(v)
+        claude_acct_state.update(data=out, t=time.time())
+    s = login["s"]
+    return {"accounts": claude_acct_state["data"], "login": login_public(s) if s and not s["done"] else None}
+
+
+def claude_acct_user(req):
+    u = req.get("user")
+    for user, who in claude_logins():
+        if user == u:
+            if user == CLAUDE_USER:
+                raise Err("login Claude koordinator diganti lewat Terminal Claude: claude auth login")
+            return user, who
+    raise Err("user tidak dikenal")
+
+
+def op_claude_acct_login(req):
+    user, who = claude_acct_user(req)
+    claude_acct_state["t"] = 0
+    return {"login": login_start(user, "cd ~ && ~/.local/bin/claude auth login --claudeai",
+                                 "Login Claude untuk " + who)}
+
+
+def op_claude_acct_restart(req):
+    user, who = claude_acct_user(req)
+    i = next((x for x in oc_insts() if x["user"] == user), None)
+    if not i:
+        raise Err("tidak ada gateway OpenClaw untuk user ini")
+    uid = pwd.getpwnam(user).pw_uid
+    r = subprocess.run(["runuser", "-u", user, "--", "env", "XDG_RUNTIME_DIR=/run/user/%d" % uid,
+                        "systemctl", "--user", "restart", i["unit"]], capture_output=True, timeout=120,
+                       stdin=subprocess.DEVNULL)
+    print("restart gateway %s (%s) kode %d" % (i["unit"], user, r.returncode), flush=True)
+    if r.returncode != 0:
+        raise Err("gagal memulai ulang: " + r.stderr.decode("utf-8", "replace")[-300:])
+    return {"ok": True}
+
+
 
 # ---------------------------------------------------------------- agent CLI tambahan (Codex, Gemini, OpenCode)
 # Daftar resep di installer.AGENT_CLI. Pengaturan per agent (peran, batasan, model, ruang kerja papan)
@@ -5603,6 +5684,8 @@ papan.SETELAN_CHANGED = setelan_changed
 
 OPS.update(papan.DASH_OPS)
 OPS.update({"agent_rt": op_agent_rt, "agent_rt_restart": op_agent_rt_restart})
+OPS.update({"claude_accts": op_claude_accts, "claude_acct_login": op_claude_acct_login,
+            "claude_acct_restart": op_claude_acct_restart})
 OPS.update({"agent_cli": op_agent_cli, "agent_cli_login": op_agent_cli_login, "agent_cli_save": op_agent_cli_save,
             "agent_cli_test": op_agent_cli_test})
 papan.CLI_DELIVER = cli_deliver

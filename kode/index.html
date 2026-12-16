@@ -1744,6 +1744,48 @@ function agentSection(box,only){
     });
   }
   function row(k,v,cls){var r=h('div','agkv');r.appendChild(h('span','muted',k));r.appendChild(h('span',cls||null,v));return r}
+  /* Akun Claude tiap user Linux: koordinator, OpenClaw Pusat, unit (YHC). Login/ganti akun lewat panel login. */
+  function claudeAccts(p){
+    p.appendChild(h('h3',null,'Akun Claude di server'));
+    p.appendChild(h('p','desc','Tiap Claude Code di server punya login sendiri. OpenClaw memakai login Claude Code milik user-nya untuk model Claude: Pusat untuk '+AN.o+' dan timnya, unit untuk agent unit itu. Login baru menggantikan login lama setelah berhasil.'));
+    var list=h('div'),lbox=h('div');p.appendChild(list);p.appendChild(lbox);list.appendChild(h('p','note','Memeriksa login… (beberapa detik)'));
+    function dt(d){return d?new Date(d).toLocaleDateString(LOC,{day:'numeric',month:'short',year:'numeric'}):''}
+    function plan(x){return x?x.charAt(0).toUpperCase()+x.slice(1):''}
+    function startLogin(a,m){m.className='msg';m.textContent='Memulai…';
+      api('/api/claude-accts/login',{user:a.user}).then(function(r){m.textContent='';
+        loginPanel(lbox,r.login,function(l){if(l.rc===0){setTimeout(function(){load(true,'Login berhasil. Mulai ulang gateway OpenClaw-nya supaya agent langsung memakai akun baru.')},800)}})
+        lbox.scrollIntoView({behavior:'smooth',block:'nearest'})})
+      .catch(function(e){m.className='msg err';m.textContent=emsg(e)})}
+    function draw(d,note){
+      list.textContent='';if(note)list.appendChild(h('p','msg ok',note));
+      (d.accounts||[]).forEach(function(a){
+        var w=h('div');w.style.cssText='border-top:1px solid var(--line,#8884);padding:10px 0';
+        w.appendChild(h('b',null,a.who+(a.gw?' · OpenClaw '+a.gw:'')+' (user '+a.user+')'));
+        if(a.error){w.appendChild(row('Login',a.error,'err'))}
+        else{
+          w.appendChild(row('Login',a.ok?'aktif'+(a.method==='claude.ai'?' · langganan Claude':a.method?' · '+a.method:''):'belum login / login berakhir',a.ok?'ok':'err'));
+          if(a.ok&&a.email)w.appendChild(row('Akun',a.email));
+          if(a.ok&&a.plan)w.appendChild(row('Paket',plan(a.plan)));
+          if(a.ok&&a.until)w.appendChild(row('Berlaku sampai',dt(a.until)));
+        }
+        var bar=h('div','bar'),m=h('span','msg');
+        if(a.self){w.appendChild(h('p','note','Login koordinator diganti lewat Terminal Claude: ketik claude auth login.'))}
+        else{
+          var lb=h('button','btn',a.ok?'Ganti akun':'Login');lb.onclick=function(){startLogin(a,m)};bar.appendChild(lb);
+          if(a.gw){var rb=h('button','btn sec','Mulai ulang gateway');
+            rb.onclick=function(){if(!confirmBox(rb,'Yakin? Pekerjaan agent OpenClaw '+a.gw+' yang sedang jalan terhenti'))return;rb.disabled=true;m.className='msg';m.textContent='Memulai ulang…';
+              api('/api/claude-accts/restart',{user:a.user}).then(function(){m.className='msg ok';m.textContent='Gateway dimulai ulang.'})
+                .catch(function(e){m.className='msg err';m.textContent=emsg(e)}).then(function(){rb.disabled=false})};
+            bar.appendChild(rb)}
+        }
+        bar.appendChild(m);w.appendChild(bar);list.appendChild(w);
+      });
+      var rf=h('button','btn sec','Periksa lagi');rf.onclick=function(){load(true)};var b2=h('div','bar');b2.appendChild(rf);list.appendChild(b2);
+      if(d.login&&!lbox.firstChild)loginPanel(lbox,d.login,function(){setTimeout(function(){load(true)},800)});
+    }
+    function load(fresh,note){api('/api/claude-accts'+(fresh?'?fresh=1':'')).then(function(d){if(p.isConnected)draw(d,note)}).catch(function(e){list.textContent='';list.appendChild(h('p','msg err',emsg(e)))})}
+    load(false);
+  }
   function drawPanel(){
     panel.textContent='';if(!open)return;
     var a=AGENTS.filter(function(x){return x.id===open})[0],p=h('div','panel');panel.appendChild(p);
@@ -1767,6 +1809,7 @@ function agentSection(box,only){
         .catch(function(e){m.className='msg err';m.textContent=emsg(e)}).then(function(){rs.disabled=false})};
     ref.onclick=function(){load(true)};
     [pb,ref,rs,m].forEach(function(e){bar.appendChild(e)});p.appendChild(bar);
+    claudeAccts(p);
     taskBox(p,'claude','Claude');
     p.appendChild(h('p','note','Kabar papan untuk Claude dikirim ke Telegram Anda lewat bot Hermes dan disimpan di kotak masuk Claude; balas "cek papan" ke Claude untuk menindaklanjutinya. Claude memakai perintah `papan` di server: `papan kotak` untuk kabar baru, `papan --ruang <kode> buat "…"` untuk memberi tugas ke ruang kerja lain (kodenya: `papan ruang`). Langkah persetujuan tetap hanya bisa dilewati Anda.'));
   }
