@@ -10,6 +10,7 @@ import collections
 import json
 import os
 import pwd
+import shlex
 import shutil
 import subprocess
 import time
@@ -67,6 +68,112 @@ def net_bytes():
         rx += int(f[0])
         tx += int(f[8])
     return rx, tx
+
+
+def _num(path, div=1):
+    v = read(path)
+    try:
+        return int(v.strip()) / div if v is not None else None
+    except ValueError:
+        return None
+
+
+def gpu_amd():
+    """Kartu AMD (driver amdgpu): angka dibaca dari sysfs, tanpa alat tambahan."""
+    base = "/sys/class/drm"
+    try:
+        cards = sorted(c for c in os.listdir(base) if c.startswith("card") and "-" not in c)
+    except OSError:
+        return []
+    out = []
+    for c in cards:
+        dev = os.path.join(base, c, "device")
+        busy = _num(dev + "/gpu_busy_percent")
+        if busy is None:
+            continue
+        g = {"name": "AMD", "busy": busy,
+             "vram_used": _num(dev + "/mem_info_vram_used"),
+             "vram_total": _num(dev + "/mem_info_vram_total")}
+        ue = read(dev + "/uevent") or ""
+        for line in ue.splitlines():
+            if line.startswith("PCI_ID="):
+                g["pci"] = line[7:]
+        try:
+            hw = [os.path.join(dev, "hwmon", x) for x in os.listdir(dev + "/hwmon")]
+        except OSError:
+            hw = []
+        for h in hw:
+            t = _num(h + "/temp1_input", 1000)
+            if t is not None:
+                g["temp"] = t
+            pw = _num(h + "/power1_average", 1e6)
+            if pw is None:
+                pw = _num(h + "/power1_input", 1e6)
+            if pw is not None:
+                g["power"] = round(pw, 1)
+            f = _num(h + "/freq1_input", 1e6)
+            if f is not None:
+                g["clock"] = int(f)
+        out.append(g)
+    return out
+
+
+def gpu_nvidia():
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return []
+    try:
+        txt = subprocess.run([exe, "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return []
+    out = []
+    for line in txt.splitlines():
+        f = [x.strip() for x in line.split(",")]
+        if len(f) < 7:
+            continue
+
+        def n(x, k=1):
+            try:
+                return float(x) * k
+            except ValueError:
+                return None
+        out.append({"name": f[0], "busy": n(f[1]), "vram_used": n(f[2], 1 << 20), "vram_total": n(f[3], 1 << 20),
+                    "temp": n(f[4]), "power": n(f[5]), "clock": n(f[6])})
+    return out
+
+
+GPU_NAMES = {}
+
+
+def gpu_name(pci):
+    """Nama kartu dari lspci (sekali per kartu, disimpan)."""
+    if pci in GPU_NAMES:
+        return GPU_NAMES[pci]
+    name = None
+    try:
+        txt = subprocess.run(["lspci", "-mm", "-d", pci], capture_output=True, text=True, timeout=10).stdout
+        for line in txt.splitlines():
+            f = shlex.split(line)
+            if len(f) >= 4:
+                dev = f[3]
+                name = dev[dev.index("[") + 1:dev.rindex("]")] if "[" in dev and "]" in dev else dev
+                if "AMD" in f[2] and not name.startswith("AMD"):
+                    name = "AMD " + name
+                break
+    except Exception:
+        pass
+    GPU_NAMES[pci] = name
+    return name
+
+
+def gpus():
+    res = gpu_amd() + gpu_nvidia()
+    for g in res:
+        pci = g.pop("pci", None)
+        if pci:
+            g["name"] = gpu_name(pci) or g["name"]
+    return res
 
 
 UNITS_FILE = os.environ.get("SD_UNITS", "/var/lib/server-dash/units.json")
@@ -204,7 +311,9 @@ def main():
         services.extend(sysu)
 
         mem_pct = 100.0 * mem_used / mem_total if mem_total else 0.0
-        hist.append([int(now), round(cpu, 1), round(mem_pct, 1)])
+        gl = gpus()
+        gbusy = round(max(g["busy"] or 0 for g in gl), 1) if gl else None
+        hist.append([int(now), round(cpu, 1), round(mem_pct, 1), gbusy])
 
         data = {
             "ts": int(now),
@@ -216,6 +325,7 @@ def main():
             "disk": {"total": du.total, "used": du.used},
             "uptime": int(up),
             "net": {"rx": int(rx_rate), "tx": int(tx_rate)},
+            "gpu": gl,
             "services": services,
             "fail2ban": f2b,
             "reboot_required": os.path.exists("/var/run/reboot-required"),
