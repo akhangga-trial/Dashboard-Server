@@ -109,7 +109,7 @@ PAPAN_DEFAULT = {
               "selesai": {"nama": "Selesai", "warna": "", "sembunyi": False},
               "batal": {"nama": "Dibatalkan", "warna": "", "sembunyi": True}},
     "isian": {"prioritas": False, "tenggat": False, "label_wajib": False, "tambahan": []},
-    "aturan": {"ingat_hari": 0, "arsip_hari": 0, "revisi": "sebelumnya"},
+    "aturan": {"ingat_hari": 0, "arsip_hari": 0, "macet_jam": 2, "revisi": "sebelumnya"},
 }
 FIELD_TYPES = ("teks", "tautan", "angka", "tanggal")
 PRIOS = ("", "rendah", "biasa", "mendesak")
@@ -263,6 +263,7 @@ def v_papan(p):
         out["isian"]["tambahan"].append({"nama": n, "jenis": f["jenis"]})
     out["aturan"] = {"ingat_hari": _int(atr.get("ingat_hari", 0), "pengingat", 0, 30),
                      "arsip_hari": _int(atr.get("arsip_hari", 0), "arsip otomatis", 0, 365),
+                     "macet_jam": _int(atr.get("macet_jam", 2), "alarm tiket macet", 0, 48),
                      "revisi": atr.get("revisi")}
     if out["aturan"]["revisi"] not in ("sebelumnya", "pertama"):
         raise Err("aturan revisi tidak dikenal")
@@ -479,12 +480,13 @@ def op_setelan_pulihkan(req):
 EVENTS = {"setuju": "Butuh persetujuan atau unggahan Anda", "kuota": "Kuota agent (ambang, penuh, jalan lagi)",
           "cadangan": "Agent pindah ke model cadangan", "selesai": "Tiket selesai atau dibatalkan",
           "koordinator": "Kabar tiket untuk koordinator (Claude)", "server": "Server: disk atau RAM hampir penuh",
-          "harian": "Ringkasan harian"}
+          "harian": "Ringkasan harian", "macet": "Tiket macet: agent tetap diam setelah dibangunkan"}
 CHANNELS = ("telegram", "dashboard", "email")
 KABAR_DEFAULT = {
     "matrix": {"setuju": ["telegram", "dashboard"], "kuota": ["telegram", "dashboard"],
                "cadangan": ["telegram", "dashboard"], "selesai": ["dashboard"],
-               "koordinator": ["telegram", "dashboard"], "server": ["telegram", "dashboard"], "harian": []},
+               "koordinator": ["telegram", "dashboard"], "server": ["telegram", "dashboard"], "harian": [],
+               "macet": ["telegram", "dashboard"]},
     "bot": "ruang", "tenang": {"aktif": False, "mulai": "22:00", "selesai": "05:00"}, "gabung": 0,
     "harian_jam": "07:00", "server_ambang": 90,
     "email": {"host": "", "port": 587, "aman": "starttls", "user": "", "dari": "", "ke": ""},
@@ -796,11 +798,51 @@ def setelan_tick():
                     t["reminded"] = now
                     need_owner(t)
                     changed = True
+            if macet(t, atr, now):
+                changed = True
             if atr["arsip_hari"] and t["status"] in ("selesai", "batal") and now - t["updated"] >= atr["arsip_hari"] * 86400:
                 t["archived"] = True
                 changed = True
         if changed:
             save()
+
+
+MACET_BANGUN = 2  # berapa kali agent dibangunkan sebelum pemilik dikabari
+
+
+def macet(t, atr, now):
+    """Alarm tiket macet: tiket Dikerjakan tanpa kabar baru selama macet_jam dibangunkan ulang.
+
+    Agent hanya bekerja saat ada pemicu; tiket yang diam tidak membangunkan siapa pun (kasus L-15,
+    2026-12-17). Setelah MACET_BANGUN kali tetap diam, pemilik dikabari sekali. Hitungan diulang
+    begitu ada catatan baru. Tidak memakai log() supaya tidak memicu kabar ke koordinator."""
+    jam = atr.get("macet_jam", 0)
+    if not jam or t["status"] != "kerja" or WS.get(t["ws"], {}).get("system") == "claude":
+        return False
+    s = step_info(t)
+    if s and s[2] == 3:  # langkah tunggu: memang sengaja diam
+        return False
+    if t.get("macet_t", 0) < t["updated"]:
+        t["macet_n"], t["macet_lapor"] = 0, False
+    if now - max(t["updated"], t.get("macet_t", 0)) < jam * 3600 or quiet_left() > 0:
+        return False
+    if t.get("macet_n", 0) >= MACET_BANGUN and t.get("macet_lapor"):
+        return False  # sudah dilaporkan; tunggu sampai ada kabar baru
+    t["macet_t"] = now
+    if t.get("macet_n", 0) < MACET_BANGUN:
+        t["macet_n"] = t.get("macet_n", 0) + 1
+        t["log"].append({"t": now, "by": "Papan", "k": "",
+                         "text": "Tidak ada kabar %d jam, agent dibangunkan (ke-%d)" % (jam, t["macet_n"])})
+        tell_agent(t, "Tiket ini tidak ada kabar %d jam. Lanjutkan pekerjaannya sekarang. Kalau memang menunggu "
+                      "orang lain, catat (`papan catat`) siapa dan apa yang ditunggu." % jam)
+    elif not t.get("macet_lapor"):
+        t["macet_lapor"] = True
+        w = WS.get(t["ws"], {})
+        t["log"].append({"t": now, "by": "Papan", "k": "", "text": "Tetap diam setelah dibangunkan, pemilik dikabari"})
+        notify("macet", "⏰ Tiket macet · %s %s \"%s\" (%s): tidak ada kabar sejak dibangunkan %d kali.%s" %
+               (w.get("label", t["ws"]), t["id"], t["title"], w.get("main", ""), MACET_BANGUN,
+                "\n" + link(t["id"]) if link(t["id"]) else ""))
+    return True
 
 
 def tick_loop():
