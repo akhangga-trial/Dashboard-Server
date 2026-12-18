@@ -22,6 +22,7 @@ import struct
 import threading
 import time
 import urllib.parse
+import zlib
 
 PORT = int(os.environ.get("SD_PORT", "8443"))
 BIND = os.environ.get("SD_BIND", "0.0.0.0")
@@ -95,8 +96,70 @@ SEC_HEADERS = [
     ("Strict-Transport-Security", "max-age=31536000"),
     ("Content-Security-Policy",
      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-     "connect-src 'self'; img-src data: 'self'; media-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+     "connect-src 'self'; img-src data: 'self'; manifest-src 'self'; worker-src 'self'; media-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
 ]
+
+
+# --- Pasang sebagai aplikasi di HP (PWA) ---
+# Ikon digambar dengan Python murni (tanpa berkas biner di repo), disimpan di memori.
+PWA_MANIFEST = json.dumps({
+    "name": "Dashboard Server", "short_name": "Dashboard",
+    "start_url": "/", "scope": "/", "display": "standalone",
+    "background_color": "#041c1c", "theme_color": "#041c1c", "lang": "id",
+    "icons": [
+        {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+        {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+    ],
+}).encode()
+# Service worker sengaja tidak menyimpan cache apa pun: data dashboard selalu diambil langsung dari server.
+PWA_SW = (b"self.addEventListener('install',()=>self.skipWaiting());"
+          b"self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));"
+          b"self.addEventListener('fetch',()=>{});")
+_icons = {}
+
+
+def _rrect_cov(x, y, x0, y0, x1, y1, r):
+    """Cakupan (0..1) piksel di (x, y) untuk persegi panjang bersudut bulat, antialias analitik."""
+    cx = min(max(x, x0 + r), x1 - r)
+    cy = min(max(y, y0 + r), y1 - r)
+    d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 - r
+    return min(1.0, max(0.0, 0.5 - d))
+
+
+def pwa_icon(size):
+    if size in _icons:
+        return _icons[size]
+    bg, ink, good, warn = (4, 28, 28), (255, 230, 203), (61, 220, 132), (255, 189, 56)
+    u = size / 100.0
+    # Tiga rak server di zona aman ikon maskable (tengah 60%).
+    shapes = []
+    for i, dot in enumerate((good, good, warn)):
+        y0 = (27 + i * 16) * u
+        shapes.append(((24 * u, y0, 76 * u, y0 + 12 * u, 3 * u), ink))
+        shapes.append(((29 * u, y0 + 4 * u, 33 * u, y0 + 8 * u, 2 * u), dot))
+        shapes.append(((38 * u, y0 + 5 * u, 56 * u, y0 + 7 * u, 1 * u), bg))
+    rows = []
+    for py in range(size):
+        row = bytearray(b"\x00")
+        y = py + 0.5
+        for px in range(size):
+            x = px + 0.5
+            c = bg
+            for (x0, y0, x1, y1, r), col in shapes:
+                if x0 - 1 <= x <= x1 + 1 and y0 - 1 <= y <= y1 + 1:
+                    a = _rrect_cov(x, y, x0, y0, x1, y1, r)
+                    if a:
+                        c = tuple(round(c[k] + (col[k] - c[k]) * a) for k in range(3))
+            row += bytes(c)
+        rows.append(bytes(row))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
+    _icons[size] = png
+    return png
 
 
 MODUL_DIR = os.environ.get("SD_MODUL", "/opt/server-dash/modul")
@@ -663,6 +726,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     i = page.rfind(b"</body>")
                     page = page[:i] + mods + b"\n" + page[i:] if i >= 0 else page + mods
             return self.send_body(200, page or b"index.html tidak ada")
+        if path == "/manifest.webmanifest":
+            return self.send_body(200, PWA_MANIFEST, "application/manifest+json")
+        if path == "/sw.js":
+            return self.send_body(200, PWA_SW, "text/javascript; charset=utf-8")
+        if path in ("/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"):
+            return self.send_body(200, pwa_icon(180 if "apple" in path else int(path[6:9])), "image/png")
         if path == "/login":
             if self.session():
                 return self.redirect("/")

@@ -8,6 +8,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#041c1c">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>Dashboard Server</title>
 <style>
 /* Tema "Hermes Teal", sama dengan dashboard Hermes. Hanya gelap. */
@@ -475,6 +479,7 @@ button.onode:hover{border-color:var(--ink2)}
 .wizs{display:flex;gap:14px;flex-wrap:wrap;font:12px var(--mono);color:var(--muted);margin-bottom:6px}.wizs .on{color:var(--ink);font-weight:700}.wizs .ok{color:var(--ink2)}
 .wizl{margin:6px 0 12px;padding-left:20px;line-height:1.7}.wizw{margin:8px 0;padding:12px}.wizk{display:block;margin:8px 0;cursor:pointer}
 </style>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});</script>
 </head>
 <body>
 <div class="app">
