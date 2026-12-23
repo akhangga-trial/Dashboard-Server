@@ -2808,7 +2808,7 @@ function papanClose(){document.body.classList.remove('pdr');PP.open=null;history
 function papanOpen(id,quiet){
   var dr=papanDrawer();PP.open=id;history.replaceState(null,'','#papan/'+id);
   if(!quiet){dr.textContent='';dr.appendChild(h('p','note','Memuat '+id+'…'))}
-  api('/api/papan/ticket?id='+encodeURIComponent(id)).then(function(r){pDetail(r.ticket)})
+  api('/api/papan/ticket?id='+encodeURIComponent(id)).then(function(r){pDetail(r.ticket,quiet)})
     .catch(function(e){dr.textContent='';dr.appendChild(h('p','msg err',emsg(e)))});
 }
 function pAct(path,body,msgEl,done){
@@ -2816,10 +2816,18 @@ function pAct(path,body,msgEl,done){
   return api(path,body).then(function(r){msgEl.className='msg ok';msgEl.textContent='Tersimpan';if(done)done(r);papanLoad()})
     .catch(function(e){msgEl.className='msg err';msgEl.textContent=emsg(e)});
 }
-function pDetail(t){
+function pDetail(t,quiet){
   var dr=$('pdrawer');if(!dr||PP.open!==t.id)return;
   // jangan timpa saat Anda sedang mengetik
   var act=document.activeElement;if(act&&dr.contains(act)&&(act.tagName==='TEXTAREA'||act.tagName==='INPUT')&&act.value)return;
+  // Penyegaran otomatis (tiap 30 dtk): lewati kalau tiket tidak berubah, atau video/audio sedang diputar,
+  // supaya pemutaran tidak terpotong dan posisi gulir tidak lompat.
+  var sig=JSON.stringify(t);
+  if(quiet&&dr.dataset.tid===t.id){
+    if(dr.dataset.sig===sig)return;
+    var media=dr.querySelectorAll('video,audio');for(var mi=0;mi<media.length;mi++)if(!media[mi].paused&&!media[mi].ended)return;
+  }
+  var keepY=dr.dataset.tid===t.id?dr.scrollTop:0;dr.dataset.tid=t.id;dr.dataset.sig=sig;
   var w=wsOf(t.ws);dr.textContent='';
   var hd=h('div','pdh');var x=h('button','btn sec','Tutup');x.onclick=papanClose;hd.appendChild(h('span','idn',t.id+' · '+w.label+' · '+t.org));hd.appendChild(x);dr.appendChild(hd);
   dr.appendChild(h('h3',null,t.title));
@@ -2859,6 +2867,7 @@ function pDetail(t){
   nb.appendChild(ns);nb.appendChild(nm);dr.appendChild(nb);
   dr.appendChild(h('h4',null,'Riwayat'));var lg=h('ul','plog');t.log.slice().reverse().forEach(function(e){var li=h('li','k-'+(e.k||''));li.appendChild(h('span','t',dateStr(e.t)+' · '+e.by));li.appendChild(h('span',null,e.text));lg.appendChild(li)});dr.appendChild(lg);
   var ab=h('div','bar'),ar=h('button','btn sec','Arsipkan tiket'),am=h('span','msg');ar.onclick=function(){if(!confirmBox(ar,'Yakin arsipkan?'))return;pAct('/api/papan/archive',{id:t.id},am,papanClose)};ab.appendChild(ar);ab.appendChild(am);dr.appendChild(ab);
+  dr.scrollTop=keepY;
 }
 function confirmBox(btn,q){if(btn.dataset.sure)return true;btn.dataset.sure='1';var old=btn.textContent;btn.textContent=q;setTimeout(function(){btn.textContent=old;delete btn.dataset.sure},4000);return false}
 function pFileUrl(t,f,dl){return '/api/papan/file?id='+encodeURIComponent(t.id)+'&f='+encodeURIComponent(f.name)+(dl?'&dl=1':'')}
