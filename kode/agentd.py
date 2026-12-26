@@ -2202,8 +2202,10 @@ def op_oc_link(req):
 
 # ---------- Tahap B: Sesi, Tugas terjadwal, Log, Skills + kanal (OpenClaw + Hermes) ----------
 # Hermes dibaca dan diubah lewat API dashboard Hermes sendiri (127.0.0.1:9119), dengan
-# token sesi yang ditanam dashboard itu di halamannya. Token tidak pernah keluar dari agentd.
+# token sesi: dari berkas token yang juga dipakai web.py (Hermes 1.0 ke atas tidak menanamnya lagi
+# di halaman), atau dari halamannya untuk Hermes lama. Token tidak pernah keluar dari agentd.
 HM_API = os.environ.get("SD_HERMES_API", "http://127.0.0.1:9119")
+HM_TOKEN_FILE = os.environ.get("SD_HERMES_TOKEN", "/etc/server-dash-hermes-token")
 hm_tok = {"v": None, "t": 0}
 hm_tok_lock = threading.Lock()
 TZ = "Asia/Jakarta"
@@ -2226,6 +2228,14 @@ def hm_token(force=False):
     with hm_tok_lock:
         if force or not hm_tok["v"] or time.time() - hm_tok["t"] > 600:
             import urllib.request
+            try:
+                with open(HM_TOKEN_FILE, encoding="utf-8") as f:
+                    v = f.read(4096).strip()
+            except (OSError, UnicodeDecodeError):
+                v = ""
+            if v:
+                hm_tok["v"], hm_tok["t"] = v, time.time()
+                return v
             try:
                 with urllib.request.urlopen(HM_API + "/", timeout=15) as r:
                     html = r.read(2 * 1024 * 1024).decode("utf-8", "replace")
@@ -5157,16 +5167,25 @@ def ang_providers():
     """Batas langganan dari penyedia: OpenAI (dibaca OpenClaw) dan Anthropic (dibaca Hermes). Hanya informasi."""
     out = []
 
-    def oc():
-        d = first_json(oc_cli("openclaw status --usage --json", timeout=120).stdout).get("usage") or {}
-        for p in d.get("providers") or []:
+    def oc(unit=None):
+        # Tiap unit punya login ChatGPT sendiri, jadi dibaca terpisah dari OpenClaw pusat.
+        d = first_json(oc_cli("openclaw status --usage --json", timeout=120, unit=unit["key"] if unit else "").stdout)
+        for p in (d.get("usage") or {}).get("providers") or []:
+            if unit and p.get("provider") == "anthropic":
+                continue   # login Claude unit sudah dibaca anth()
             ws = [{"label": {"5h": "Jendela 5 jam", "Week": "Mingguan"}.get(str(w.get("label")), str(w.get("label"))),
                    "used": int(w.get("usedPercent") or 0),
                    "reset": (int(w["resetAt"]) // 1000) if isinstance(w.get("resetAt"), (int, float)) else None}
                   for w in p.get("windows") or []]
-            if ws:
-                out.append({"name": "%s (%s)" % (p.get("displayName") or p.get("provider"), p.get("plan") or "langganan"),
-                            "via": "dibaca lewat OpenClaw", "windows": ws})
+            if not ws:
+                continue
+            via = "dibaca lewat OpenClaw"
+            if unit:
+                via = "dipakai %s dan tim" % (oc_lead_names().get(unit["user"]) or "unit " + unit["label"])
+                if p.get("accountEmail"):
+                    via += " · " + str(p["accountEmail"])[:80]
+            out.append({"name": "%s (%s)" % (p.get("displayName") or p.get("provider"), p.get("plan") or "langganan"),
+                        "via": via, "windows": ws})
 
     def hm():
         r = hm_cli("hermes usage", timeout=60)
@@ -5199,7 +5218,7 @@ def ang_providers():
         for c in cards.values():
             out.append({"name": "Anthropic · Claude (langganan)", "via": "dipakai " + ", ".join(c["who"]),
                         "windows": c["ws"]})
-    for ok, e in par(oc, hm, anth):
+    for ok, e in par(oc, hm, anth, *[(lambda u=u: oc(u)) for u in oc_units()]):
         if not ok:
             print("anggaran: batas penyedia tidak terbaca: %r" % (e,), flush=True)
     return out
@@ -5208,8 +5227,8 @@ def ang_providers():
 CLAUDE_USAGE_RE = re.compile(r"^Current (session|week \(all models\)|week \(([A-Za-z]+)\)):\s*(\d+)% used(?:\s*·\s*resets (.+))?$")
 
 
-def claude_logins():
-    """User Linux yang memakai Claude Code: koordinator (claude), OpenClaw pusat, dan tiap unit."""
+def oc_lead_names():
+    """User Linux -> nama agent utama OpenClaw-nya (pusat dan tiap unit)."""
     names = {}
     try:
         for a in get_agents():
@@ -5217,6 +5236,12 @@ def claude_logins():
                 names[agent_user(a)] = a["name"]
     except Exception:
         pass
+    return names
+
+
+def claude_logins():
+    """User Linux yang memakai Claude Code: koordinator (claude), OpenClaw pusat, dan tiap unit."""
+    names = oc_lead_names()
     out = [("claude", "Claude (koordinator)"), ("openclaw", names.get("openclaw") or "OpenClaw pusat")]
     out += [(u["user"], names.get(u["user"]) or "unit " + u["label"]) for u in oc_units()]
     res = []
