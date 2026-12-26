@@ -16,6 +16,7 @@ import shutil
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -5723,8 +5724,790 @@ READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status",
             "conn_custom_test", "agent_rt", "agent_cli", "anggaran", "org"} | papan.DASH_READ
 
 
+# ---------- Keamanan: jejak audit, status login, backup ----------
+# Jejak: satu baris JSON per tindakan (siapa, apa, kapan, hasilnya). Isi permintaan tidak pernah dicatat
+# (bisa memuat password atau isi pesan); hanya nama perintah dan sasaran dari daftar kunci di bawah.
+JEJAK = os.environ.get("SD_JEJAK", "/var/lib/server-dash/jejak.jsonl")
+JEJAK_MAX = 5 * 1024 * 1024
+JEJAK_KEEP = 4                      # berkas lama: jejak.jsonl.1 .. .4
+JEJAK_KEYS = ("system", "id", "name", "n", "user", "provider", "key", "pos", "period", "decision", "action",
+              "role", "m", "f", "unit", "saluran", "jam")
+JEJAK_SKIP = {"kabar_baca", "login_input", "login_poll"}
+JEJAK_TXT = {
+    "file_put": "mengubah berkas agent", "card_put": "mengubah kartu agent", "chat_send": "mengirim chat ke agent",
+    "model_set": "mengganti model", "sub_create": "membuat sub-agent", "sub_rename": "mengganti nama sub-agent",
+    "sub_archive": "mengarsipkan sub-agent", "sub_restore": "mengembalikan sub-agent", "handoff_set": "mengatur serah-tugas",
+    "approval_resolve": "memutuskan izin perintah", "stop_all": "menghentikan semua agent", "hermes_resume": "menjalankan lagi Hermes",
+    "oc_link": "membuat tautan OpenClaw Control", "session_archive": "mengarsipkan sesi", "cron_action": "tindakan tugas terjadwal",
+    "cron_save": "menyimpan tugas terjadwal", "skill_set": "mengatur skill", "install_start": "memasang atau memperbarui",
+    "team_save": "menyimpan anggota tim", "team_file_put": "mengubah berkas tim", "team_archive": "mengarsipkan anggota tim",
+    "team_restore": "mengembalikan anggota tim", "conn_login": "memulai login penyedia", "conn_remove": "memutus login penyedia",
+    "conn_custom": "menambah koneksi custom", "conn_custom_remove": "menghapus koneksi custom", "conn_custom_save": "mengubah koneksi custom",
+    "conn_custom_toggle": "menyalakan/mematikan koneksi custom", "login_callback": "menyelesaikan login", "login_cancel": "membatalkan login",
+    "mcp_add": "menambah MCP", "mcp_login": "login MCP", "mcp_toggle": "menyalakan/mematikan MCP", "mcp_remove": "menghapus MCP",
+    "gw_save": "menyimpan gateway", "gw_remove": "menghapus gateway", "papan_new": "membuat tiket", "papan_decide": "memutuskan tiket",
+    "papan_note": "memberi catatan tiket", "papan_archive": "mengarsipkan tiket", "papan_archive_done": "mengarsipkan semua tiket selesai",
+    "papan_fields": "mengubah isian tiket", "papan_upload": "mengunggah berkas tiket", "agent_rt_restart": "memulai ulang agent",
+    "claude_acct_login": "login akun Claude", "claude_acct_restart": "memulai ulang gateway", "agent_cli_login": "login agent CLI",
+    "agent_cli_save": "menyimpan agent CLI", "struktur_set": "mengubah struktur organisasi", "setelan_umum": "mengubah pengaturan umum",
+    "setelan_papan": "mengubah pengaturan papan", "ruang_set": "mengubah alur kerja", "ruang_hapus": "menghapus ruang kerja",
+    "setelan_pulihkan": "memulihkan pengaturan", "setelan_kabar": "mengubah pengaturan kabar", "setelan_wizard": "menyelesaikan wizard",
+    "ang_set": "mengatur kuota", "ang_decide": "memutuskan tambahan kuota", "ang_release": "membuka tahanan kuota",
+    "ang_settings": "mengubah pengaturan anggaran", "modul_post": "tindakan modul", "bk_set": "mengubah pengaturan backup",
+    "bk_run": "menjalankan backup", "bk_test": "menguji pemulihan backup", "lg_check": "memeriksa status login"}
+jejak_lock = threading.Lock()
+
+
+def jejak(who, act, obj="", res="ok", via="dashboard"):
+    line = json.dumps({"t": round(time.time(), 1), "siapa": str(who)[:60], "aksi": str(act)[:300], "obj": str(obj)[:160],
+                       "hasil": str(res)[:200], "via": via}, ensure_ascii=False)
+    try:
+        with jejak_lock:
+            try:
+                if os.path.getsize(JEJAK) > JEJAK_MAX:
+                    for i in range(JEJAK_KEEP, 0, -1):
+                        src = JEJAK if i == 1 else "%s.%d" % (JEJAK, i - 1)
+                        if os.path.exists(src):
+                            os.replace(src, "%s.%d" % (JEJAK, i))
+            except FileNotFoundError:
+                pass
+            fd = os.open(JEJAK, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+    except OSError as e:
+        print("jejak: gagal ditulis: %r" % (e,), flush=True)
+
+
+def jejak_req(req, res):
+    """Catat satu permintaan POST dari dashboard (dipanggil Handler)."""
+    op = req.get("op")
+    if op in JEJAK_SKIP:
+        return
+    obj = " · ".join(str(req[k])[:60] for k in JEJAK_KEYS
+                     if isinstance(req.get(k), (str, int)) and not isinstance(req.get(k), bool) and req.get(k) != "")
+    err = res.get("error") if isinstance(res, dict) else None
+    jejak(papan.OWNER, JEJAK_TXT.get(op, op), obj, "gagal: %s" % err if err else "ok",
+          "dashboard" + (" (%s)" % req["_ip"] if isinstance(req.get("_ip"), str) else ""))
+
+
+def jejak_papan(t, by, msg, kind):
+    jejak(by, "tiket: " + msg.replace("\n", " ")[:280], "%s · %s" % (t.get("id"), str(t.get("title") or "")[:80]), "ok", "papan")
+
+
+papan.JEJAK = jejak_papan
+
+
+def op_jejak_login(req):
+    ok = bool(req.get("ok"))
+    jejak(str(req.get("who") or "?"), "login %s" % ("berhasil" if ok else "gagal"), str(req.get("apa") or "dashboard"),
+          "ok" if ok else "ditolak", "web (%s)" % str(req.get("ip") or "?")[:60])
+    return {"ok": True}
+
+
+def op_jejak(req):
+    cari = str(req.get("cari") or "").lower()[:80]
+    via = str(req.get("via") or "")
+    out, more = [], False
+    for p in [JEJAK] + ["%s.%d" % (JEJAK, i) for i in range(1, JEJAK_KEEP + 1)]:
+        try:
+            with open(p, encoding="utf-8") as f:
+                lines = f.readlines()
+        except OSError:
+            continue
+        for ln in reversed(lines):
+            if cari and cari not in ln.lower():
+                continue
+            try:
+                d = json.loads(ln)
+            except ValueError:
+                continue
+            if via and not str(d.get("via", "")).startswith(via):
+                continue
+            if len(out) >= 300:
+                more = True
+                break
+            out.append(d)
+        if more:
+            break
+    return {"items": out, "more": more}
+
+
+# ---- status login ----
+LG_LOOP = 1800
+LG_WARN = 3 * 86400
+LG_BAD_RE = re.compile(r"expired|revoked|invalid_grant|sign.?in|log(ged)? ?(in|out)|unauthori[sz]ed|\b401\b|re-?auth", re.I)
+LG_STATE = os.environ.get("SD_LOGIN", "/var/lib/server-dash/login.json")
+lg = {"rows": None, "t": 0}
+lg_lock = threading.Lock()
+
+
+def user_sh(user, script, timeout=60, **kw):
+    """Jalankan skrip bash tetap sebagai user itu, tanpa membaca profil shell-nya."""
+    home = pwd.getpwnam(user).pw_dir
+    kw.setdefault("stdin", subprocess.DEVNULL)
+    kw.setdefault("stdout", subprocess.PIPE)
+    return subprocess.run(["runuser", "-u", user, "--", "env", "-i", "HOME=" + home, "LANG=C.UTF-8",
+                           "PATH=%s/.local/bin:/usr/local/bin:/usr/bin:/bin" % home, "bash", "-c", script],
+                          stderr=subprocess.PIPE, timeout=timeout, cwd="/", **kw)
+
+
+def gog_users():
+    """User OpenClaw yang punya alat Google Drive (gog): [(user, label)]."""
+    out = []
+    names = oc_lead_names()
+    for i in oc_insts():
+        try:
+            if os.path.exists(os.path.join(pwd.getpwnam(i["user"]).pw_dir, ".local/bin/gog")):
+                out.append((i["user"], names.get(i["user"]) or i["label"]))
+        except KeyError:
+            pass
+    return out
+
+
+# Login Google Drive milik Hermes: skrip di home-nya yang mencetak access token ("token"). Unggahan
+# dilakukan sebagai user hermes; token tidak pernah keluar dari proses itu.
+HD_TOKEN = os.environ.get("SD_HERMES_DRIVE", ".hermes/youtube/drive_auth.py")
+HD_PY = r"""
+import json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request
+tok = subprocess.run([sys.executable, os.path.expanduser("~/" + sys.argv[1]), "token"], capture_output=True, text=True)
+if tok.returncode:
+    sys.exit("token: login expired or revoked" if "refresh" in tok.stderr or "expires_in" in tok.stderr or "HTTP Error 4" in tok.stderr else "token: " + (tok.stderr.strip().split("\n") or [""])[-1][:150])
+A = {"Authorization": "Bearer " + tok.stdout.strip()}
+API = "https://www.googleapis.com/drive/v3/"
+def call(method, url, body=None, head=None, raw=False):
+    data = json.dumps(body).encode() if isinstance(body, dict) else body
+    h = dict(A, **(head or {}))
+    if isinstance(body, dict): h["Content-Type"] = "application/json; charset=UTF-8"
+    try: r = urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h, method=method), timeout=600)
+    except urllib.error.HTTPError as e:
+        try: m = json.load(e)["error"]["message"]
+        except Exception: m = ""
+        sys.exit("Drive %d: %s" % (e.code, str(m)[:150]))
+    except urllib.error.URLError as e: sys.exit("Drive tidak terjangkau: %s" % e.reason)
+    return r if raw else json.loads(r.read() or b"{}")
+op, a = sys.argv[2], sys.argv[3:]
+if op == "about": out = call("GET", API + "about?fields=user(emailAddress)")["user"]
+elif op == "mkdir": out = call("POST", API + "files?fields=id", {"name": a[0], "mimeType": "application/vnd.google-apps.folder"})
+elif op == "upload":
+    n = os.path.getsize(a[0])
+    r = call("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size",
+             {"name": os.path.basename(a[0]), "parents": [a[1]]}, {"X-Upload-Content-Length": str(n)}, True)
+    with open(a[0], "rb") as f:
+        out = call("PUT", r.headers["Location"], f, {"Content-Length": str(n), "Content-Type": "application/octet-stream"})
+    if int(out.get("size", -1)) != n: sys.exit("ukuran di Drive tidak cocok")
+elif op == "download":
+    with call("GET", API + "files/" + a[0] + "?alt=media", raw=True) as r, open(a[1], "wb") as f:
+        while True:
+            b = r.read(1 << 20)
+            if not b: break
+            f.write(b)
+    out = {}
+elif op == "trash": out = call("PATCH", API + "files/" + a[0] + "?fields=id", {"trashed": True})
+print(json.dumps(out))
+"""
+
+
+def hd_cmd(op, *args):
+    return "python3 -I -c %s %s" % (shlex.quote(HD_PY), " ".join(shlex.quote(x) for x in (HD_TOKEN, op) + args))
+
+
+def drive_users():
+    """Semua login Google Drive yang bisa dipakai: Hermes (bila ada), lalu gog tiap OpenClaw."""
+    out = []
+    try:
+        if os.path.exists(os.path.join(pwd.getpwnam("hermes").pw_dir, HD_TOKEN)):
+            out.append(("hermes", next((a["name"] for a in get_agents() if a["system"] == "hermes"), "Hermes")))
+    except KeyError:
+        pass
+    return out + gog_users()
+
+
+def lg_row(key, name, who, st, detail="", until=0):
+    return {"key": key, "nama": name, "who": who, "st": st, "detail": str(detail)[:200], "until": until}
+
+
+def lg_claude():
+    out = []
+    for a in op_claude_accts({"fresh": False})["accounts"]:
+        k, until = "claude:" + a["user"], 0
+        if a.get("error"):
+            out.append(lg_row(k, "Claude", a["who"], "unknown", a["error"]))
+            continue
+        try:
+            until = datetime.datetime.fromisoformat(a.get("until", "").replace("Z", "+00:00")).timestamp()
+        except (ValueError, AttributeError):
+            pass
+        st = "bad" if not a["ok"] else "warn" if until and until - time.time() < LG_WARN else "ok"
+        out.append(lg_row(k, "Claude", a["who"], st, "belum login atau login berakhir" if st == "bad" else a.get("email", ""), until))
+    return out
+
+
+def lg_openclaw(i):
+    names = oc_lead_names()
+    who = names.get(i["user"]) or i["label"]
+    d = first_json(oc_cli("openclaw status --usage --json", timeout=120, unit=i["key"]).stdout)
+    out = []
+    for p in (d.get("usage") or {}).get("providers") or []:
+        if p.get("provider") == "anthropic":
+            continue   # sudah lewat lg_claude
+        err = str(p.get("error") or "")
+        st = "ok" if not err else "bad" if LG_BAD_RE.search(err) else "unknown"
+        nm = "ChatGPT" if p.get("provider") == "openai" else str(p.get("displayName") or p.get("provider"))
+        out.append(lg_row("oc:%s:%s" % (i["user"], p.get("provider")), nm, who + " (OpenClaw)", st, err or mask_email(p.get("accountEmail"))))
+    return out
+
+
+def lg_hermes():
+    out = []
+    for prov in sorted({r["provider"] for r in hm_auth_list() if r["type"] == "oauth" and re.match(r"^[a-z0-9-]{1,40}$", r["provider"])}):
+        r = hm_cli("hermes auth status " + prov, timeout=60)
+        txt = r.stdout.decode("utf-8", "replace").strip()
+        good = re.search(r":\s*logged in\b", txt)
+        bad = re.search(r"not logged in|logged out|expired|revoked", txt, re.I)
+        out.append(lg_row("hm:" + prov, {"openai-codex": "ChatGPT", "anthropic": "Claude"}.get(prov, prov), "Hermes",
+                          "bad" if bad else "ok" if good else "unknown", "" if good and not bad else txt.split("\n")[0]))
+    return out
+
+
+def lg_drive(user, who):
+    r = user_sh(user, "gog drive ls --max 1 --json --no-input" if user != "hermes" else hd_cmd("about"), timeout=60)
+    err = (r.stderr + r.stdout).decode("utf-8", "replace") if r.returncode else ""
+    st = "ok" if not r.returncode else "bad" if LG_BAD_RE.search(err) else "unknown"
+    return [lg_row("drive:" + user, "Google Drive", who, st, err.strip().split("\n")[0])]
+
+
+def lg_collect():
+    fns = [lg_claude] + [(lambda i=i: lg_openclaw(i)) for i in oc_insts()] + [lg_hermes]
+    fns += [(lambda u=u, w=w: lg_drive(u, w)) for u, w in drive_users()]
+    rows = []
+    for ok, v in par(*fns):
+        if ok:
+            rows += v
+        else:
+            print("login: sebagian tidak terbaca: %r" % (v,), flush=True)
+    return rows
+
+
+def jfile(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def jfile_save(path, d):
+    tmp = path + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def lg_decide(rows, st, now):
+    """Pilih kabar yang perlu dikirim. "bad" dikabari setelah dua pemeriksaan berturut-turut (satu
+    kegagalan bisa hanya gangguan jaringan), diingatkan tiap 24 jam, dan sekali saat pulih."""
+    msgs = []
+    for r in rows:
+        s = st.setdefault(r["key"], {"n": 0, "kabar": 0, "st": ""})
+        label = "%s · %s" % (r["nama"], r["who"])
+        if r["st"] == "unknown":
+            continue
+        if r["st"] == "ok":
+            if s["kabar"] and s["st"] == "bad":
+                msgs.append("🟢 Login %s sudah tersambung lagi." % label)
+            s.update(n=0, kabar=0, st="ok")
+            continue
+        s["n"] = s["n"] + 1 if s["st"] == r["st"] else 1
+        s["st"] = r["st"]
+        if now - s["kabar"] < 86400 or (r["st"] == "bad" and s["n"] < 2):
+            continue
+        s["kabar"] = now
+        if r["st"] == "bad":
+            msgs.append("🔴 Login %s putus (%s). Perlu login ulang." % (label, r["detail"] or "tidak diketahui"))
+        else:
+            msgs.append("🟡 Login %s akan habis dalam %d jam." % (label, max(0, int((r["until"] - now) / 3600))))
+    return msgs
+
+
+def lg_run():
+    with lg_lock:
+        rows = lg_collect()
+        st = jfile(LG_STATE)
+        msgs = lg_decide(rows, st, time.time())
+        jfile_save(LG_STATE, st)
+        lg.update(rows=rows, t=time.time())
+    if msgs:
+        papan.notify("login", "\n".join(msgs) + ("\n\n%s/#keamanan" % papan.URL if papan.URL else ""))
+    return rows
+
+
+def op_lg_check(req):
+    lg_run()
+    return {"ok": True}
+
+
+# ---- backup ----
+# Arsip terenkripsi (gpg AES256, kata sandi milik pemilik) berisi config, aturan, memory, skill, dan
+# tiket. Berkas tiap agent dibaca sebagai user agent itu sendiri, jadi symlink buatan agent tidak bisa
+# menarik berkas root ke dalam arsip.
+BK_DIR = os.environ.get("SD_BACKUP", "/var/lib/server-dash/backup")
+BK_STATE = os.environ.get("SD_BACKUP_STATE", "/var/lib/server-dash/backup.json")
+BK_PASS = os.environ.get("SD_BACKUP_PASS", "/var/lib/server-dash/backup-pass")
+BK_FOLDER = "Backup Dashboard Server"
+BK_LOCAL = 3
+BK_WEEKS = 8
+BK_DEFAULT = {"aktif": False, "tujuan": "", "jam": "02:30", "harian": 14, "riwayat": [], "folder": {}, "uji": None}
+BK_NAME_RE = re.compile(r"^backup-(\d{8})-(\d{6})\.tar\.gpg$")
+bk = {"busy": "", "last_try": ""}
+bk_lock = threading.Lock()
+
+BK_SH = r'''
+set -u
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+cd "$HOME"; mkdir "$T/db"
+shopt -s nullglob
+for f in %(dbs)s; do [ -f "$f" ] && [ ! -L "$f" ] && python3 -I -c '
+import sqlite3,sys
+s=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close()' "$f" "$T/db/$(echo "$f"|tr / _)"; done
+P=(); for p in %(paths)s; do [ -e "$p" ] && [ ! -L "$p" ] && P+=("$p"); done
+: > "$T/list"
+[ ${#P[@]} -gt 0 ] && find "${P[@]}" -type f -size -4096k -not -path '*/node_modules/*' -not -path '*/.stversions/*' \
+  -not -path '*/__pycache__/*' -not -name '*.sebelum-*' -print0 > "$T/list"
+tar -cf - --no-recursion --null --verbatim-files-from -T "$T/list" -C "$T" --no-null --recursion db
+c=$?; [ $c -le 1 ]
+'''
+
+
+def bk_sources():
+    """[(nama, user, pola path di home, basis data sqlite)]"""
+    out = []
+    for i in oc_insts():
+        b = os.path.relpath(i["home"], pwd.getpwnam(i["user"]).pw_dir) if i.get("home") else ".openclaw"
+        if not re.match(r"^[A-Za-z0-9._/-]{1,60}$", b):
+            continue
+        out.append(("openclaw-" + (i["key"] or "pusat"), i["user"],
+                    " ".join("%s/%s" % (b, p) for p in ("openclaw.json", ".env", "skills", "wiki", "workspace*/*.md",
+                                                        "workspace*/memory", "workspace*/skills")) + " .config/systemd/user",
+                    b + "/state/openclaw.sqlite"))
+    try:
+        pwd.getpwnam("hermes")
+        out.append(("hermes", "hermes", " ".join(".hermes/" + p for p in ("config.yaml", ".env", "SOUL.md", "memories", "skills",
+                    "cron/jobs.json", "plugin-data")) + " .config/systemd/user", ".hermes/kanban.db .hermes/projects.db"))
+    except KeyError:
+        pass
+    try:
+        pwd.getpwnam(CLAUDE_USER)
+        out.append(("claude", CLAUDE_USER, "Claude-Memory .claude/CLAUDE.md .claude/settings.json .claude/skills "
+                    ".claude/projects/*/memory", ""))
+    except KeyError:
+        pass
+    return out
+
+
+def bk_cfg():
+    d = json.loads(json.dumps(BK_DEFAULT))
+    d.update(jfile(BK_STATE))
+    return d
+
+
+def sha_file(p):
+    s = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            s.update(b)
+    return s.hexdigest()
+
+
+def bk_gpg(args, tmp):
+    home = os.path.join(tmp, "gpg")
+    os.makedirs(home, mode=0o700, exist_ok=True)
+    try:
+        r = subprocess.run(["gpg", "--homedir", home, "--batch", "--yes", "--quiet", "--no-symkey-cache", "--pinentry-mode", "loopback",
+                            "--passphrase-file", BK_PASS] + args, capture_output=True, timeout=600, stdin=subprocess.DEVNULL)
+    finally:
+        subprocess.run(["gpgconf", "--homedir", home, "--kill", "all"], capture_output=True, timeout=30)
+    if r.returncode:
+        print("backup: gpg kode %d: %s" % (r.returncode, r.stderr.decode("utf-8", "replace")[-300:].strip()), flush=True)
+        raise Err("backup tidak bisa dibuka: kata sandi berbeda atau berkas rusak" if "-d" in args else "enkripsi gagal")
+
+
+def bk_root_part(path):
+    """Data dashboard dan pengaturan sistemnya (milik root)."""
+    import glob
+    import tarfile
+    skip = (BK_DIR, BK_PASS)
+    pats = ["/var/lib/server-dash", "/etc/server-dash", "/etc/server-dash-hermes-token", "/opt/server-dash/modul",
+            "/etc/systemd/system/server-dash*", "/etc/systemd/system/claude-*", "/etc/sudoers.d", "/usr/local/sbin/claude-root"]
+
+    def flt(ti):
+        p = "/" + ti.name
+        if p in skip or p.startswith(BK_DIR + "/") or p.endswith(".tmp") or not (ti.isdir() or ti.isreg()) or ti.size > 32 << 20:
+            return None
+        return ti
+    with tarfile.open(path, "w:gz") as t:
+        for pat in pats:
+            for p in sorted(glob.glob(pat)):
+                t.add(p, filter=flt)
+
+
+def bk_build(tmp):
+    """Buat arsip terenkripsi; hasil (path, daftar bagian)."""
+    import tarfile
+    parts, files = [], []
+    p = os.path.join(tmp, "dashboard.tar.gz")
+    bk_root_part(p)
+    files.append(("dashboard", p))
+    for name, user, paths, dbs in bk_sources():
+        p = os.path.join(tmp, name + ".tar.gz")
+        raw = p[:-3]
+        with open(raw, "wb") as f:
+            r = user_sh(user, BK_SH % {"paths": paths, "dbs": dbs}, timeout=300, stdout=f)
+        if r.returncode:
+            raise Err("data %s gagal dibaca: %s" % (name, r.stderr.decode("utf-8", "replace")[-200:]))
+        subprocess.run(["gzip", "-6", raw], check=True, timeout=300)
+        files.append((name, p))
+    for name, p in files:
+        with tarfile.open(p) as t:
+            n = sum(1 for m in t if m.isreg())
+        if not n:
+            raise Err("data %s kosong" % name)
+        parts.append({"nama": name, "berkas": n, "ukuran": os.path.getsize(p), "sha256": sha_file(p)})
+    man = os.path.join(tmp, "MANIFEST.json")
+    with open(man, "w") as f:
+        json.dump({"dibuat": time.time(), "bagian": parts}, f, indent=1)
+    allp = os.path.join(tmp, "semua.tar")
+    with tarfile.open(allp, "w") as t:
+        t.add(man, arcname="MANIFEST.json")
+        for name, p in files:
+            t.add(p, arcname=os.path.basename(p))
+            os.unlink(p)
+    now = datetime.datetime.now(ZoneInfo(TZ))
+    out = os.path.join(tmp, "backup-%s.tar.gpg" % now.strftime("%Y%m%d-%H%M%S"))
+    bk_gpg(["--cipher-algo", "AES256", "--s2k-digest-algo", "SHA512", "--s2k-count", "65011712", "--compress-algo", "none",
+            "-o", out, "-c", allp], tmp)
+    os.unlink(allp)
+    return out, parts
+
+
+def gog_json(user, args, timeout=300):
+    r = user_sh(user, "gog drive %s --json --no-input" % args, timeout=timeout)
+    if r.returncode:
+        raise Err((r.stderr + r.stdout).decode("utf-8", "replace").strip().split("\n")[0][:200] or "gog gagal")
+    return json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+
+
+def gid(d):
+    """ID berkas Drive dari keluaran gog (bentuknya berbeda antarperintah)."""
+    for x in (d, d.get("file"), d.get("folder")):
+        if isinstance(x, dict) and re.match(r"^[A-Za-z0-9_-]{10,100}$", str(x.get("id") or "")):
+            return x["id"]
+    raise Err("jawaban Google Drive tidak dikenali")
+
+
+def drive_do(user, op, *args, timeout=900):
+    """Satu operasi Drive sebagai user itu: mkdir nama | upload berkas folder | download id berkas | trash id."""
+    if user != "hermes":
+        qa = [shlex.quote(x) for x in args]
+        return gog_json(user, {"mkdir": "mkdir %s", "upload": "upload %s --parent %s", "download": "download %s --out %s",
+                               "trash": "delete %s --force"}[op] % tuple(qa), timeout)
+    r = user_sh(user, hd_cmd(op, *args), timeout=timeout)
+    if r.returncode:
+        raise Err(r.stderr.decode("utf-8", "replace").strip().split("\n")[-1][:200] or "Google Drive gagal")
+    return json.loads(r.stdout.decode("utf-8", "replace") or "{}")
+
+
+def drive_live(want):
+    """(user, email) login Google Drive tujuan backup. Hanya tujuan yang dipilih, tidak pindah diam-diam ke akun lain."""
+    users = dict(drive_users())
+    user = want or next(iter(users), "")
+    if user not in users:
+        raise Err("login Google Drive tujuan backup tidak ditemukan")
+    try:
+        if user == "hermes":
+            return user, str(drive_do(user, "about", timeout=60).get("emailAddress") or "")
+        gog_json(user, "ls --max 1", 60)
+        return user, user_sh(user, "gog auth list", timeout=30).stdout.decode("utf-8", "replace").split("\t")[0].strip()
+    except (Err, ValueError, subprocess.TimeoutExpired) as e:
+        raise Err("login Google Drive %s tidak bisa dipakai (%s)" % (users[user], e if isinstance(e, Err) else "tidak menjawab"))
+
+
+def bk_keep(rows, daily, weeks):
+    """Baris yang disimpan: `daily` terbaru, ditambah satu per minggu untuk `weeks` minggu terakhir."""
+    rows = sorted(rows, key=lambda r: -r["t"])
+    keep = {r["nama"] for r in rows[:daily]}
+    seen = []
+    for r in rows:
+        w = datetime.datetime.fromtimestamp(r["t"], ZoneInfo(TZ)).strftime("%G-%V")
+        if w not in seen:
+            seen.append(w)
+            if len(seen) <= weeks:
+                keep.add(r["nama"])
+    return keep
+
+
+def bk_upload(d, path):
+    user, em = drive_live(d["tujuan"])
+    fid = d["folder"].get(em)
+    if not fid:
+        fid = d["folder"][em] = gid(drive_do(user, "mkdir", BK_FOLDER))
+        jfile_save(BK_STATE, d)
+    pw = pwd.getpwnam(user)
+    tmp = tempfile.mkdtemp(prefix="bkup-")
+    try:
+        f = os.path.join(tmp, os.path.basename(path))
+        shutil.copyfile(path, f)
+        os.chown(f, pw.pw_uid, pw.pw_gid)
+        os.chown(tmp, pw.pw_uid, pw.pw_gid)
+        return em, gid(drive_do(user, "upload", f, fid))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def bk_prune(d):
+    """Buang salinan lama buatan sendiri: di server simpan BK_LOCAL, di Drive ikut aturan simpan."""
+    loc = sorted((n for n in os.listdir(BK_DIR) if BK_NAME_RE.match(n)), reverse=True)
+    for n in loc[BK_LOCAL:]:
+        os.unlink(os.path.join(BK_DIR, n))
+    live = [r for r in d["riwayat"] if r.get("drive")]
+    keep = bk_keep(live, d["harian"], BK_WEEKS)
+    old = [r for r in live if r["nama"] not in keep]
+    if old:
+        user, em = drive_live(d["tujuan"])
+        for r in old:
+            if r.get("akun") == em:
+                drive_do(user, "trash", r["drive"], timeout=60)   # ke sampah Drive, bukan hapus permanen
+                r["drive"] = ""
+    d["riwayat"] = [r for r in d["riwayat"] if r.get("drive") or time.time() - r["t"] < 30 * 86400][-200:]
+
+
+def bk_do():
+    """Satu putaran backup penuh. Dipanggil dengan bk_lock dipegang."""
+    d = bk_cfg()
+    row = {"t": time.time(), "nama": "", "ukuran": 0, "drive": "", "akun": "", "err": "", "bagian": []}
+    tmp = ""
+    try:
+        if not os.path.exists(BK_PASS):
+            raise Err("kata sandi backup belum diisi")
+        os.makedirs(BK_DIR, mode=0o700, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=".kerja-", dir=BK_DIR)
+        out, parts = bk_build(tmp)
+        row.update(nama=os.path.basename(out), ukuran=os.path.getsize(out),
+                   bagian=[{k: p[k] for k in ("nama", "berkas", "ukuran")} for p in parts])
+        final = os.path.join(BK_DIR, row["nama"])
+        os.replace(out, final)
+        os.chmod(final, 0o600)
+        row["akun"], row["drive"] = bk_upload(d, final)
+    except Exception as e:
+        row["err"] = str(e)[:300] if isinstance(e, Err) else "galat: %s" % type(e).__name__
+        print("backup gagal: %r" % (e,), flush=True)
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    cur = bk_cfg()   # pengaturan bisa berubah selama backup berjalan
+    cur["folder"].update(d["folder"])
+    cur["riwayat"].append(row)
+    if not row["err"]:
+        try:
+            bk_prune(cur)
+        except Exception as e:
+            print("backup: salinan lama gagal dibersihkan: %r" % (e,), flush=True)
+    jfile_save(BK_STATE, cur)
+    jejak("Server", "backup", row["nama"], "gagal: " + row["err"] if row["err"] else "ok", "jadwal")
+    if row["err"]:
+        papan.notify("backup", "🔴 Backup gagal: %s.%s" % (row["err"], " Salinan terenkripsi tetap ada di server, tapi belum di Google Drive."
+                                                           if row["nama"] else ""))
+    else:
+        print("backup selesai: %s, %d byte" % (row["nama"], row["ukuran"]), flush=True)
+    return row
+
+
+def bk_verify(path, tmp):
+    """Buka arsip dan periksa isinya: checksum tiap bagian, JSON, dan basis data."""
+    import sqlite3
+    import tarfile
+    plain = os.path.join(tmp, "isi.tar")
+    bk_gpg(["-o", plain, "-d", path], tmp)
+    n = 0
+    with tarfile.open(plain) as t:
+        man = json.load(t.extractfile("MANIFEST.json"))
+        for p in man["bagian"]:
+            fn = os.path.join(tmp, "bagian.tar.gz")
+            with t.extractfile(p["nama"] + ".tar.gz") as a, open(fn, "wb") as b:
+                shutil.copyfileobj(a, b)
+            if sha_file(fn) != p["sha256"]:
+                raise Err("bagian %s rusak" % p["nama"])
+            with tarfile.open(fn) as pt:
+                c = 0
+                for m in pt:
+                    if not m.isreg():
+                        continue
+                    c += 1
+                    base = os.path.basename(m.name)
+                    if base in ("openclaw.json", "pengaturan.json", "papan.json"):
+                        json.load(pt.extractfile(m))
+                    elif m.name.startswith("db/"):
+                        dbf = os.path.join(tmp, "uji.db")
+                        with open(dbf, "wb") as o:
+                            shutil.copyfileobj(pt.extractfile(m), o)
+                        con = sqlite3.connect(dbf)
+                        try:
+                            if con.execute("pragma quick_check").fetchone()[0] != "ok":
+                                raise Err("basis data %s rusak" % base)
+                        finally:
+                            con.close()
+                if c != p["berkas"]:
+                    raise Err("jumlah berkas %s tidak cocok" % p["nama"])
+                n += c
+    return len(man["bagian"]), n
+
+
+def bk_test():
+    """Uji pemulihan: unduh salinan terbaru dari Drive, buka, periksa. Tidak menimpa apa pun."""
+    d = bk_cfg()
+    res = {"t": time.time(), "ok": False, "text": "", "nama": ""}
+    tmp = ""
+    try:
+        row = next((r for r in reversed(d["riwayat"]) if r.get("drive")), None)
+        if not row:
+            raise Err("belum ada backup di Google Drive")
+        res["nama"] = row["nama"]
+        user, em = drive_live(d["tujuan"])
+        if em != row["akun"]:
+            raise Err("login Google Drive yang hidup bukan akun tempat backup disimpan")
+        pw = pwd.getpwnam(user)
+        os.makedirs(BK_DIR, mode=0o700, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=".uji-", dir=BK_DIR)
+        got = os.path.join(tmp, "unduh.gpg")
+        dl = tempfile.mkdtemp(prefix="bkdl-")
+        try:
+            os.chown(dl, pw.pw_uid, pw.pw_gid)
+            drive_do(user, "download", row["drive"], os.path.join(dl, "x.gpg"))
+            fd = os.open(os.path.join(dl, "x.gpg"), os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as a, open(got, "wb") as b:
+                shutil.copyfileobj(a, b)
+        finally:
+            shutil.rmtree(dl, ignore_errors=True)
+        k, n = bk_verify(got, tmp)
+        res.update(ok=True, text="%d bagian, %d berkas: utuh dan bisa dibuka" % (k, n))
+    except Exception as e:
+        res["text"] = str(e)[:300] if isinstance(e, Err) else "galat: %s" % type(e).__name__
+        print("uji pemulihan gagal: %r" % (e,), flush=True)
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    d = bk_cfg()
+    d["uji"] = res
+    jfile_save(BK_STATE, d)
+    jejak("Server", "uji pemulihan backup", res["nama"], "ok" if res["ok"] else "gagal: " + res["text"], "server")
+    if not res["ok"]:
+        papan.notify("backup", "🔴 Uji pemulihan backup gagal: %s." % res["text"])
+    return res
+
+
+def bk_start(kind):
+    """Jalankan di latar; satu pekerjaan saja pada satu waktu."""
+    if not bk_lock.acquire(blocking=False):
+        raise Err("backup atau uji pemulihan sedang berjalan")
+    bk["busy"] = kind
+
+    def go():
+        try:
+            if kind == "backup":
+                row = bk_do()
+                u = bk_cfg().get("uji")
+                if not row["err"] and (not u or not u["ok"] or time.time() - u["t"] > 7 * 86400):
+                    bk["busy"] = "uji"
+                    bk_test()   # uji otomatis setelah backup pertama, lalu tiap minggu
+            else:
+                bk_test()
+        except Exception as e:
+            print("backup: galat %r" % (e,), flush=True)
+        finally:
+            bk["busy"] = ""
+            bk_lock.release()
+    threading.Thread(target=go, daemon=True).start()
+
+
+def op_bk_run(req):
+    if not os.path.exists(BK_PASS):
+        raise Err("isi dan simpan kata sandi backup dulu")
+    bk_start("backup")
+    return {"ok": True}
+
+
+def op_bk_test(req):
+    bk_start("uji")
+    return {"ok": True}
+
+
+def op_bk_set(req):
+    jam, har, pw = req.get("jam"), req.get("harian"), req.get("sandi")
+    if not isinstance(jam, str) or not papan.HHMM_RE.match(jam):
+        raise Err("jam backup harus JJ:MM")
+    if isinstance(har, bool) or not isinstance(har, int) or not 3 <= har <= 60:
+        raise Err("jumlah backup harian yang disimpan harus 3 sampai 60")
+    if pw:
+        if not isinstance(pw, str) or not 12 <= len(pw) <= 200 or not pw.isprintable() or pw != pw.strip():
+            raise Err("kata sandi backup harus 12 sampai 200 karakter, tanpa spasi di awal atau akhir")
+        tmp = BK_PASS + ".tmp"
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            f.write(pw)
+        os.replace(tmp, BK_PASS)
+    tuj = req.get("tujuan") or ""
+    if tuj and tuj not in dict(drive_users()):
+        raise Err("tujuan backup tidak dikenal")
+    if req.get("aktif") and not os.path.exists(BK_PASS):
+        raise Err("isi kata sandi backup dulu")
+    d = bk_cfg()
+    d.update(jam=jam, harian=har, tujuan=tuj, aktif=bool(req.get("aktif")))
+    jfile_save(BK_STATE, d)
+    return {"ok": True}
+
+
+def op_aman(req):
+    d = bk_cfg()
+    return {"login": lg["rows"], "login_t": lg["t"],
+            "backup": {"aktif": d["aktif"], "jam": d["jam"], "harian": d["harian"], "sandi": os.path.exists(BK_PASS),
+                       "uji": d["uji"], "riwayat": list(reversed(d["riwayat"]))[:20], "busy": bk["busy"],
+                       "bagian": ["dashboard"] + [s[0] for s in bk_sources()], "folder": BK_FOLDER, "tujuan": d["tujuan"] or next(iter(dict(drive_users())), ""),
+                       "tujuan_opsi": [[u, w] for u, w in drive_users()]}}
+
+
+def bk_due(d, lt, last_try):
+    """True bila backup hari ini belum dicoba dan jamnya sudah lewat (juga setelah server sempat mati)."""
+    return bool(d["aktif"]) and lt.strftime("%H:%M") >= d["jam"] and last_try != lt.strftime("%Y-%m-%d") and not any(
+        datetime.datetime.fromtimestamp(r["t"], lt.tzinfo).date() == lt.date() for r in d["riwayat"])
+
+
+def aman_loop():
+    time.sleep(150)
+    nxt = 0
+    while True:
+        try:
+            if time.time() >= nxt:
+                nxt = time.time() + LG_LOOP
+                rows = lg_run()
+                print("login: diperiksa, %d login, %d putus" % (len(rows), sum(1 for r in rows if r["st"] == "bad")), flush=True)
+            lt = datetime.datetime.now(ZoneInfo(TZ))
+            if bk_due(bk_cfg(), lt, bk["last_try"]) and os.path.exists(BK_PASS):
+                bk_start("backup")
+                bk["last_try"] = lt.strftime("%Y-%m-%d")
+        except Err:
+            pass   # sedang ada backup/uji lain: dicoba lagi semenit kemudian
+        except Exception as e:
+            print("keamanan: galat pemeriksaan: %r" % (e,), flush=True)
+        time.sleep(60)
+
+
+OPS.update({"aman": op_aman, "jejak": op_jejak, "jejak_login": op_jejak_login, "lg_check": op_lg_check,
+            "bk_run": op_bk_run, "bk_test": op_bk_test, "bk_set": op_bk_set})
+READ_OPS |= {"aman", "jejak", "jejak_login", "lg_check", "bk_run", "bk_test"}
+
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
+        req = {}
         try:
             raw = self.rfile.read(2 * 1024 * 1024)
             req = json.loads(raw.decode("utf-8"))
@@ -5741,6 +6524,8 @@ class Handler(socketserver.StreamRequestHandler):
         except Exception as e:
             print("galat:", repr(e), flush=True)
             res = {"error": "galat di server"}
+        if req.get("_post"):
+            jejak_req(req, res)
         try:
             self.wfile.write(json.dumps(res).encode("utf-8"))
         except OSError:
@@ -5871,6 +6656,7 @@ def main():
     threading.Thread(target=warm, daemon=True).start()
     threading.Thread(target=ang_loop, daemon=True).start()
     threading.Thread(target=struct_sync, daemon=True).start()
+    threading.Thread(target=aman_loop, daemon=True).start()
     modul_load()
     threading.Thread(target=modul_loop, daemon=True).start()
     print("agentd siap", flush=True)

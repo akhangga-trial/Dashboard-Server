@@ -113,7 +113,7 @@ PAPAN_DEFAULT = {
 }
 FIELD_TYPES = ("teks", "tautan", "angka", "tanggal")
 PRIOS = ("", "rendah", "biasa", "mendesak")
-MENU_IDS = ("server", "papan", "org", "ang", "agents", "rem", "sesi", "cron", "log", "skill", "pasang", "koneksi")
+MENU_IDS = ("server", "papan", "org", "ang", "agents", "rem", "sesi", "cron", "log", "skill", "pasang", "koneksi", "aman")
 TZS = ("Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", "Asia/Singapore", "Asia/Kuala_Lumpur", "UTC")
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 WSID_RE = re.compile(r"^[a-z][a-z0-9-]{1,19}$")
@@ -168,6 +168,8 @@ def setelan_load():
            "ruang": raw.get("ruang") or {}, "kabar": _merge(KABAR_DEFAULT, raw.get("kabar")),
            "wizard": bool(raw.get("wizard")) or seeded}
     cfg["umum"]["pemilik"] = cfg["umum"]["pemilik"] or "Pemilik"
+    if cfg["umum"]["menu"]:
+        cfg["umum"]["menu"] += [m for m in MENU_IDS if m not in cfg["umum"]["menu"]]
     CFG.clear()
     CFG.update(cfg)
     OWNER = cfg["umum"]["pemilik"]
@@ -222,6 +224,8 @@ def v_umum(u):
     if out["awal"] not in MENU_IDS:
         raise Err("halaman pembuka tidak dikenal")
     menu, mati = u.get("menu") or [], u.get("menu_mati") or []
+    if isinstance(menu, list):
+        menu = menu + [m for m in MENU_IDS if m not in menu]   # menu baru setelah susunan disimpan
     if not isinstance(menu, list) or sorted(menu) != sorted(MENU_IDS) or not isinstance(mati, list) \
             or any(m not in MENU_IDS for m in mati):
         raise Err("susunan menu tidak sah")
@@ -480,13 +484,15 @@ def op_setelan_pulihkan(req):
 EVENTS = {"setuju": "Butuh persetujuan atau unggahan Anda", "kuota": "Kuota agent (ambang, penuh, jalan lagi)",
           "cadangan": "Agent pindah ke model cadangan", "selesai": "Tiket selesai atau dibatalkan",
           "koordinator": "Kabar tiket untuk koordinator (Claude)", "server": "Server: disk atau RAM hampir penuh",
-          "harian": "Ringkasan harian", "macet": "Tiket macet: agent tetap diam setelah dibangunkan"}
+          "harian": "Ringkasan harian", "macet": "Tiket macet: agent tetap diam setelah dibangunkan",
+          "login": "Login akun putus atau akan habis", "backup": "Backup atau uji pemulihan gagal"}
 CHANNELS = ("telegram", "dashboard", "email")
 KABAR_DEFAULT = {
     "matrix": {"setuju": ["telegram", "dashboard"], "kuota": ["telegram", "dashboard"],
                "cadangan": ["telegram", "dashboard"], "selesai": ["dashboard"],
                "koordinator": ["telegram", "dashboard"], "server": ["telegram", "dashboard"], "harian": [],
-               "macet": ["telegram", "dashboard"]},
+               "macet": ["telegram", "dashboard"], "login": ["telegram", "dashboard"],
+               "backup": ["telegram", "dashboard"]},
     "bot": "ruang", "tenang": {"aktif": False, "mulai": "22:00", "selesai": "05:00"}, "gabung": 0,
     "harian_jam": "07:00", "server_ambang": 90,
     "email": {"host": "", "port": 587, "aman": "starttls", "user": "", "dari": "", "ke": ""},
@@ -897,7 +903,12 @@ def text(v, limit=TEXT_MAX, field="isi"):
     return v
 
 
+JEJAK = None  # diisi agentd: (tiket, siapa, teks, jenis) -> catat ke jejak audit
+
+
 def log(t, by, msg, kind=""):
+    if JEJAK:
+        JEJAK(t, by, msg, kind)
     t["log"].append({"t": time.time(), "by": by, "text": msg[:2000], "k": kind})
     if kind == "done" or (kind == "no" and msg.startswith("Dibatalkan")):
         w = WS.get(t["ws"], {})

@@ -319,6 +319,11 @@ def ctl(req):
         s.close()
 
 
+def note_login(ip, ok, who="Pemilik", what="dashboard"):
+    """Catat login ke jejak audit tanpa menahan jawaban ke browser."""
+    threading.Thread(target=ctl, args=({"op": "jejak_login", "ip": ip, "ok": ok, "who": who, "apa": what},), daemon=True).start()
+
+
 def swr_flags(q):
     """refresh=1: buat data baru; fresh=1: tunggu data yang tidak basi (lihat cached() di agentd)."""
     return {"refresh": q.get("refresh") == "1", "fresh": q.get("fresh") == "1"}
@@ -549,7 +554,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self.send_json(400, {"error": "unggahan terputus"})
-        res = ctl({"op": "papan_upload", "id": q["id"], "name": q["name"][:200], "tmp": tmp})
+        res = ctl({"op": "papan_upload", "_post": True, "_ip": self.client_address[0], "id": q["id"], "name": q["name"][:200], "tmp": tmp})
         if os.path.exists(path):
             os.unlink(path)
         self.send_json(400 if "error" in res else 200, res)
@@ -845,6 +850,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.need_ctl():
                 self.ctl_reply({"op": "kabar"})
             return
+        if path == "/api/aman":
+            if self.need_ctl():
+                self.ctl_reply({"op": "aman"})
+            return
+        if path == "/api/jejak":
+            if self.need_ctl():
+                self.ctl_reply({"op": "jejak", "cari": q.get("cari"), "via": q.get("via")})
+            return
         if path == "/api/struktur":
             if self.need_ctl():
                 self.ctl_reply({"op": "struktur"})
@@ -946,10 +959,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "/api/kabar/tes": "kabar_tes", "/api/kabar/baca": "kabar_baca",
                    "/api/anggaran/set": "ang_set", "/api/anggaran/decide": "ang_decide",
                    "/api/anggaran/release": "ang_release", "/api/anggaran/settings": "ang_settings",
+                   "/api/aman/login-periksa": "lg_check", "/api/aman/backup": "bk_run",
+                   "/api/aman/backup-uji": "bk_test", "/api/aman/backup-atur": "bk_set",
                    "/api/mcp/test": "mcp_test", "/api/mcp/toggle": "mcp_toggle", "/api/mcp/remove": "mcp_remove"}
             if path not in ops:
                 return self.send_json(404, {"error": "tidak ditemukan"})
             req["op"] = ops[path]
+            req["_post"], req["_ip"] = True, ip   # jejak audit di agentd
             return self.ctl_reply(req)
 
         if path == "/claude-term-login":
@@ -972,6 +988,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with lock:
                     fails.setdefault(key, []).append(now)
                 print("login terminal gagal dari", ip, flush=True)
+                note_login(ip, False, "?", "Terminal Claude")
                 return self.redirect("/claude-term-login?e=1")
             tok = secrets.token_urlsafe(32)
             with lock:
@@ -979,6 +996,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 for k in [k for k, v in term_sessions.items() if v[0] < now]:
                     del term_sessions[k]
                 term_sessions[tok] = (now + TERM_TTL, name, self.token())
+            note_login(ip, True, name, "Terminal Claude")
             print("login terminal berhasil:", name, "dari", ip, flush=True)
             cookie = "sd_term=%s; Path=/; Max-Age=%d; HttpOnly; Secure; SameSite=Strict" % (tok, TERM_TTL)
             return self.redirect("/claude-term/", [("Set-Cookie", cookie)])
@@ -1011,6 +1029,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with lock:
                     fails.setdefault(ip, []).append(now)
                 print("login gagal dari", ip, flush=True)
+                note_login(ip, False, "?")
                 return self.redirect("/login?e=1")
             tok = secrets.token_urlsafe(32)
             with lock:
@@ -1018,6 +1037,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 for k in [k for k, v in sessions.items() if v[0] < now]:
                     del sessions[k]
                 sessions[tok] = (now + SESSION_TTL, bool(secret))
+            note_login(ip, True)
             print("login berhasil dari", ip, "(dengan kode HP)" if secret else "(tanpa kode HP, hanya tampilan)", flush=True)
             cookie = "sd_session=%s; Path=/; Max-Age=%d; HttpOnly; Secure; SameSite=Strict" % (tok, SESSION_TTL)
             return self.redirect("/", [("Set-Cookie", cookie)])
