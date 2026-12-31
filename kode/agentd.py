@@ -5618,6 +5618,7 @@ def agents_for_ws():
     ags = get_agents()
     out = {"openclaw": [a["id"] for a in ags if a["system"] == "openclaw"],
            "oc_dirs": {a["id"]: a.get("workspace") or "" for a in ags if a["system"] == "openclaw"},
+           "oc_nama": {a["id"]: a["name"] for a in ags if a["system"] == "openclaw" and not a.get("remote")},
            "oc_main": next((a["id"] for a in ags if a["system"] == "openclaw" and a["main"]), ""),
            "hermes": any(a["system"] == "hermes" for a in ags), "claude": False}
     try:
@@ -5646,6 +5647,31 @@ def setelan_changed(cfg):
 
 
 papan.AGENTS_FOR_WS = agents_for_ws
+
+
+def periksa_hasil(aid, sesi, pesan):
+    """Pemeriksaan hasil tiket: satu giliran agent pemeriksa di sesi tersendiri. Mengembalikan teks jawabannya."""
+    uk, native = oc_split(aid)
+    if uk is None or not ID_RE.match(native) or not ID_RE.match(sesi):
+        raise Err("pemeriksa tidak dikenal")
+    script = ('f=$(mktemp) || exit 97; cat > "$f"; openclaw agent --agent %s --session-key %s --message-file "$f" '
+              '--json --timeout 600; rc=$?; rm -f "$f"; exit $rc' % (native, sesi))
+    try:
+        with send_sem:
+            r = oc_cli(script, pesan.encode("utf-8"), 660, unit=uk)
+    except subprocess.TimeoutExpired:
+        raise Err("pemeriksa tidak menjawab dalam 10 menit")
+    try:
+        d = first_json(r.stdout)
+    except ValueError:
+        raise Err("agent pemeriksa tidak menjawab (kode %d)" % r.returncode)
+    if d.get("status") != "ok":
+        raise Err(str(d.get("summary") or d.get("error") or "agent pemeriksa gagal")[:200])
+    out = (d.get("result") or {}).get("payloads") or []
+    return "\n".join(str(p.get("text") or "") for p in out if isinstance(p, dict))
+
+
+papan.PERIKSA = periksa_hasil
 papan.LOCAL_TIME = lambda: datetime.datetime.now(ZoneInfo(TZ))
 
 
@@ -5747,7 +5773,8 @@ JEJAK_TXT = {
     "mcp_add": "menambah MCP", "mcp_login": "login MCP", "mcp_toggle": "menyalakan/mematikan MCP", "mcp_remove": "menghapus MCP",
     "gw_save": "menyimpan gateway", "gw_remove": "menghapus gateway", "papan_new": "membuat tiket", "papan_decide": "memutuskan tiket",
     "papan_note": "memberi catatan tiket", "papan_archive": "mengarsipkan tiket", "papan_archive_done": "mengarsipkan semua tiket selesai",
-    "papan_fields": "mengubah isian tiket", "papan_upload": "mengunggah berkas tiket", "agent_rt_restart": "memulai ulang agent",
+    "papan_fields": "mengubah isian tiket", "papan_upload": "mengunggah berkas tiket",
+    "papan_kait": "mengubah kaitan tiket", "papan_cek_lewati": "melewati pemeriksaan tiket", "papan_tujuan": "mengubah tujuan", "agent_rt_restart": "memulai ulang agent",
     "claude_acct_login": "login akun Claude", "claude_acct_restart": "memulai ulang gateway", "agent_cli_login": "login agent CLI",
     "agent_cli_save": "menyimpan agent CLI", "struktur_set": "mengubah struktur organisasi", "setelan_umum": "mengubah pengaturan umum",
     "setelan_papan": "mengubah pengaturan papan", "ruang_set": "mengubah alur kerja", "ruang_hapus": "menghapus ruang kerja",

@@ -17,6 +17,9 @@ lengkap dengan tabel "Koneksi saya" untuk tes, ubah, nyala/mati, dan hapus.
 **Papan Tugas** adalah papan tiket bersama untuk pemilik dan agent:
 - Tiap tim punya ruang kerja sendiri dengan nomor tiket berawalan huruf (misalnya `L-12`).
 - Tiket bergerak lewat alur langkah yang bisa diberi persetujuan pemilik, dan bisa memuat lampiran.
+- Tiket bisa menunggu tiket lain dan dimulai sendiri begitu yang ditunggu selesai, serta dipecah menjadi sub-tiket.
+- Pemeriksaan hasil (pilihan per tiket): agent OpenClaw lain di gateway yang sama menilai hasil terhadap syarat selesai sebelum tiket ditutup, paling banyak dua putaran, lalu diserahkan ke pemilik.
+- Tujuan: tiket dikelompokkan ke tujuan buatan pemilik, lengkap dengan kemajuannya.
 - Agent memakai perintah `papan` di terminalnya. Identitasnya dikenali dari user Linux, jadi agent tidak bisa mengaku sebagai agent lain.
 - Kabar tiket dikirim ke pemilik lewat Telegram.
 

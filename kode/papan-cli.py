@@ -5,16 +5,22 @@
   papan daftar [--semua]                      tiket ruang kerja ini yang masih berjalan
   papan lihat NOMOR                            isi, lampiran (path), dan riwayat tiket
   papan buat "JUDUL" [--lembaga X] [--langkah N] [--untuk NAMA] [--isi BERKAS|-] [--antre]
+              [--induk NOMOR] [--setelah NOMOR,NOMOR] [--tujuan T1]
                                                tiket baru; --langkah N = tiket alur mulai di langkah N
+                                               --induk = jadi sub-tiket; induknya baru bisa ditutup setelah
+                                               semua sub-tiket ditutup
+                                               --setelah = tunggu tiket itu selesai, lalu dimulai sendiri
   papan ubah NOMOR [--judul ..] [--isi BERKAS|-] [--untuk NAMA] [--status antre|kerja|batal]
                                                (batal hanya untuk pengelola dari ruang kerja lain)
+  papan tujuan                                 tujuan ruang kerja ini (dibuat pemilik) dan kemajuannya
   papan catat NOMOR "TEKS" [--oleh NAMA]       tambah catatan ke riwayat
   papan lampir NOMOR /path/berkas [...]        lampirkan hasil kerja (maks 500 MB per berkas)
   papan lanjut NOMOR ["RINGKASAN"]             langkahmu selesai, pindah ke langkah berikutnya
   papan minta NOMOR "PERTANYAAN"               minta persetujuan pemilik (dikirim ke Telegram)
   papan putus NOMOR setuju|revisi|batal ["ALASAN"]
                                                catat keputusan pemilik yang ia kirim lewat Telegram
-  papan selesai NOMOR ["RINGKASAN"]            tutup tiket
+  papan selesai NOMOR ["RINGKASAN"]            tutup tiket; bila pemeriksaan hasil dinyalakan
+                                               pemilik, hasil diperiksa agent lain dulu
 
 Struktur organisasi (diatur pemilik di dashboard, menu Organisasi):
   papan struktur                               posisimu: atasan, bawahan, dan siapa yang boleh kamu perintah
@@ -102,8 +108,19 @@ def step_txt(t, flow):
 
 
 def line(t, flow):
-    return "%-7s %-17s %-8s %s · %s · %s" % (t["id"], STATUS.get(t["status"], t["status"]), t["org"],
-                                            t["title"], step_txt(t, flow), t["who"])
+    out = "%-7s %-17s %-8s %s · %s · %s" % (t["id"], STATUS.get(t["status"], t["status"]), t["org"],
+                                           t["title"], step_txt(t, flow), t["who"])
+    if t.get("tahan"):
+        out += " · menunggu " + ", ".join(b["id"] for b in t["blok"] if b["status"] != "selesai")
+    if t.get("anak"):
+        out += " · sub-tiket %d/%d" % (sum(x["status"] in ("selesai", "batal") for x in t["anak"]), len(t["anak"]))
+    if (t.get("cek") or {}).get("status") in ("antre", "jalan"):
+        out += " · sedang diperiksa " + t["cek"]["nama"]
+    return out
+
+
+def ref_txt(x):
+    return "%s (%s)%s" % (x["id"], STATUS.get(x["status"], x["status"]), " " + x["title"] if x["title"] else "")
 
 
 def main():
@@ -143,6 +160,16 @@ def main():
         for e in items:
             print("%s  %s" % (time.strftime("%d-%m %H:%M", time.localtime(e["t"])), e["text"]))
         return
+    if cmd == "tujuan":
+        gs = call({"op": "goals"})["goals"]
+        if not gs:
+            print("(belum ada tujuan)")
+        for g in gs:
+            print("%-4s %-8s %s · %d dari %d tiket selesai%s" % (g["id"], g["org"], g["title"], g["selesai"], g["total"],
+                                                                " · tenggat " + g["due"] if g["due"] else ""))
+            if g["ket"]:
+                print("     " + g["ket"].replace("\n", "\n     "))
+        return
     if cmd == "daftar":
         _, kw = opts(rest, (), ("--semua",))
         r = call({"op": "list", "all": "--semua" in kw})
@@ -170,6 +197,21 @@ def main():
         fx += ["%s: %s" % kv for kv in sorted((t.get("extra") or {}).items())]
         if fx:
             print("Isian: " + " · ".join(fx))
+        if t.get("tujuan"):
+            print("Tujuan: %s %s%s" % (t["tujuan"], t["tujuan_nama"], " · " + t["ket_tujuan"] if t.get("ket_tujuan") else ""))
+        if t.get("induk"):
+            print("Bagian dari: " + ref_txt(t["induk"]))
+        for judul, k in (("Menunggu", "blok"), ("Sub-tiket", "anak"), ("Ditunggu oleh", "ditunggu")):
+            if t.get(k):
+                print("%s: %s" % (judul, "; ".join(ref_txt(x) for x in t[k])))
+        c = t.get("cek")
+        if c and c["status"] != "lewati":
+            print("Pemeriksa: %s, putaran selesai %d dari %d%s" % (c["nama"], c["putaran"], c["maks"],
+                                                                 " · sedang diperiksa" if c["status"] in ("antre", "jalan") else ""))
+            for i, x in enumerate(c["syarat"]):
+                h = c["hasil"][i] if i < len(c["hasil"]) else None
+                print("  [%s] %s%s" % (" " if not h else "lolos" if h["ok"] else "belum", x,
+                                       " · " + h["alasan"] if h and h["alasan"] else ""))
         if t["question"]:
             print("Menunggu pemilik: " + t["question"])
         print("\n" + (t["body"] or "(isi kosong)"))
@@ -182,15 +224,18 @@ def main():
             print("  %s  %s: %s" % (time.strftime("%d-%m %H:%M", time.localtime(e["t"])), e["by"], e["text"]))
         return
     if cmd == "buat":
-        pos, kw = opts(rest, ("--lembaga", "--langkah", "--untuk", "--isi"), ("--antre",))
+        pos, kw = opts(rest, ("--lembaga", "--langkah", "--untuk", "--isi", "--induk", "--setelah", "--tujuan"),
+                       ("--antre",))
         if len(pos) != 1:
             die('pemakaian: papan buat "JUDUL" [--lembaga X] [--langkah N] [--untuk NAMA] [--isi BERKAS|-]')
         req = {"op": "create", "title": pos[0], "org": kw.get("--lembaga"), "who": kw.get("--untuk"),
-               "body": body_of(kw.get("--isi")), "start": "--antre" not in kw}
+               "body": body_of(kw.get("--isi")), "start": "--antre" not in kw, "induk": kw.get("--induk"), "tujuan": kw.get("--tujuan"),
+               "blok": [x.strip() for x in kw.get("--setelah", "").split(",") if x.strip()]}
         if "--langkah" in kw:
             req["step"] = kw["--langkah"]
         t = call(req)["ticket"]
-        print("dibuat: %s (%s)" % (t["id"], STATUS[t["status"]]))
+        print("dibuat: %s (%s%s)" % (t["id"], STATUS[t["status"]], ", menunggu " + ", ".join(
+            b["id"] for b in t["blok"] if b["status"] != "selesai") if t.get("tahan") else ""))
         return
     if cmd == "ubah":
         pos, kw = opts(rest, ("--judul", "--isi", "--untuk", "--status"))
@@ -223,6 +268,8 @@ def main():
         t = call({"op": {"lanjut": "next", "selesai": "done", "minta": "ask"}[cmd], "id": pos[0],
                   "text": pos[1] if len(pos) > 1 else ""})["ticket"]
         print("%s: %s · pelaksana %s" % (t["id"], STATUS[t["status"]], t["who"]))
+        if (t.get("cek") or {}).get("status") in ("antre", "jalan"):
+            print("hasil sedang diperiksa %s; kamu dikabari kalau ada yang perlu diperbaiki" % t["cek"]["nama"])
         if t["status"] == "tunggu":
             print("pemilik sudah diberi tahu lewat Telegram; tunggu keputusannya")
         return
