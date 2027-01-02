@@ -13,6 +13,7 @@ import hmac
 import http.server
 import json
 import os
+import pwd
 import re
 import secrets
 import select
@@ -50,13 +51,13 @@ PAPAN_ID = re.compile(r"^[A-Z]-[0-9]{1,6}$")
 HERMES_FAKE_TOKEN = "lewat-proxy-dashboard"
 PROXIES = {
     "/hermes": {"addr": ("127.0.0.1", int(os.environ.get("SD_HERMES_PORT", "9119"))),
-                "strip": True, "name": "Dashboard Hermes", "unit": "hermes-dashboard",
+                "strip": True, "name": "Dashboard Hermes", "unit": "hermes-dashboard", "user": "hermes",
                 "frame": "SAMEORIGIN",
                 # Hermes >= 1.0 tidak lagi memberi token sesi lewat halaman; token tetap
                 # (HERMES_DASHBOARD_SESSION_TOKEN=file:...) disisipkan di sini, tidak ke browser.
                 "token_file": os.environ.get("SD_HERMES_TOKEN", "/etc/server-dash-hermes-token")},
     "/openclaw": {"addr": ("127.0.0.1", int(os.environ.get("SD_OPENCLAW_PORT", "18789"))),
-                  "strip": False, "name": "OpenClaw Control", "unit": "openclaw-gateway",
+                  "strip": False, "name": "OpenClaw Control", "unit": "openclaw-gateway", "user": "openclaw",
                   "frame": None},
     # Terminal sesi Claude Code (ttyd -> tmux "telegram"), lewat soket Unix yang hanya bisa dicapai
     # user claude dan srvdash. Butuh login kedua (lihat TERM_* di bawah).
@@ -99,6 +100,12 @@ SEC_HEADERS = [
      "connect-src 'self'; img-src data: 'self'; manifest-src 'self'; worker-src 'self'; media-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
 ]
 
+
+# Lampiran tiket berasal dari agent: jenis yang boleh tampil langsung, dan CSP tanpa skrip apa pun.
+INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp",
+                "text/plain", "application/pdf"}
+FILE_CSP = ("default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 # --- Pasang sebagai aplikasi di HP (PWA) ---
 # Ikon digambar dengan Python murni (tanpa berkas biner di repo), disimpan di memori.
@@ -354,6 +361,27 @@ def pump(src, dst):
         pass
 
 
+def listener_ok(port, user):
+    """True bila semua pendengar di port ini milik `user`. Tanpa ini, user lain di server bisa
+    mengambil port yang sedang kosong dan halamannya tampil sebagai bagian dashboard."""
+    try:
+        want = pwd.getpwnam(user).pw_uid
+    except KeyError:
+        return False
+    uids = set()
+    for fn in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(fn) as f:
+                next(f, None)
+                for line in f:
+                    c = line.split()
+                    if c[3] == "0A" and int(c[1].rpartition(":")[2], 16) == port:
+                        uids.add(int(c[7]))
+        except (OSError, ValueError, IndexError):
+            continue
+    return uids == {want}
+
+
 def tunnel(client, back):
     """Salin dua arah (WebSocket) dalam satu thread; client adalah soket TLS."""
     try:
@@ -491,7 +519,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with f:
             size = os.fstat(f.fileno()).st_size
             ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
-            inline = ctype.split("/")[0] in ("audio", "video", "image") or ctype in ("text/plain", "application/pdf")
+            # Hanya jenis yang tidak bisa memuat skrip yang dibuka di browser. SVG, HTML, dan XML selalu
+            # diunduh: kalau dibuka di alamat ini, skripnya berjalan dengan sesi pemilik.
+            inline = ctype in INLINE_TYPES or ctype.split("/")[0] in ("audio", "video")
             if ctype.startswith("text/"):
                 ctype += "; charset=utf-8"
             start, end, code = 0, size - 1, 200
@@ -515,7 +545,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if code == 206:
                 self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
             for k, v in SEC_HEADERS:
-                self.send_header(k, "private, max-age=300" if k == "Cache-Control" else v)
+                self.send_header(k, "private, max-age=300" if k == "Cache-Control" else
+                                 (FILE_CSP if inline else FILE_CSP + "; sandbox") if k == "Content-Security-Policy" else v)
             self.end_headers()
             f.seek(start)
             left = end - start + 1 if size else 0
@@ -644,6 +675,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 back.connect(cfg["unix"])
             else:
                 back = socket.create_connection(cfg["addr"], timeout=10)
+                if not listener_ok(cfg["addr"][1], cfg["user"]):
+                    back.close()
+                    print("proxy ditolak: port %d bukan milik user %s" % (cfg["addr"][1], cfg["user"]), flush=True)
+                    return self.send_body(502, "%s ditolak: port %d tidak dijalankan oleh user %s." %
+                                          (cfg["name"], cfg["addr"][1], cfg["user"]), "text/plain; charset=utf-8")
         except OSError:
             return self.send_body(502, "%s tidak menjawab. Periksa layanan %s." % (cfg["name"], cfg["unit"]),
                                   "text/plain; charset=utf-8")

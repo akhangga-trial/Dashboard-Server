@@ -120,7 +120,7 @@ TOOLS = [
      "latest": "curl -fsSL https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest | jq -r .tag_name"},
     {"id": "whisper", "name": "whisper.cpp", "group": "konten",
      "desc": "Transkrip VO atau video menjadi teks dan subtitle (bahasa Indonesia juga), jalan di CPU. Dibangun dari sumber (5-15 menit) dengan model small (±470 MB). Perintah: whisper-cli -m /opt/whisper.cpp/models/ggml-small.bin -l id -f audio.wav",
-     "cmds": ["whisper-cli"], "ver": "git -C /opt/whisper.cpp describe --tags --always", "requires": ["dasar"],
+     "cmds": ["whisper-cli"], "ver": "git -c safe.directory=/opt/whisper.cpp -C /opt/whisper.cpp describe --tags --always", "requires": ["dasar"],
      "steps": [(None, APT % "cmake"),
                (None, "rm -rf /opt/whisper.cpp && git clone --depth 1 https://github.com/ggml-org/whisper.cpp /opt/whisper.cpp && "
                       "cd /opt/whisper.cpp && cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF && "
@@ -250,7 +250,7 @@ for _id, _a in AGENT_CLI.items():
         "id": "agent-" + _id, "name": _a["name"], "group": "agent", "desc": _a["desc"],
         "path": agent_bin(_a), "requires": ["node"] if _a.get("pkg") else [], "needs": [] if _a.get("pkg") else ["curl"],
         # versi dibaca SEBAGAI user agent: biner di home agent tidak pernah dijalankan sebagai root
-        "ver": "runuser -u %s -- %s --version 2>/dev/null | grep -Eo '[0-9]+\\.[0-9]+\\.[0-9]+' | head -1" % (_a["user"], agent_bin(_a)),
+        "ver": "%s --version 2>/dev/null | grep -Eo '[0-9]+\\.[0-9]+\\.[0-9]+' | head -1" % agent_bin(_a), "ver_user": _a["user"],
         "latest": "npm view %s version" % _a["pkg"] if _a.get("pkg") else "",
         "steps": [(None, ensure_user(_a["user"])), _npm,
                   (None, "install -d -m 0755 %s && printf '[Service]\\nReadWritePaths=-/home/%s\\n' > %s/agent-%s.conf && "

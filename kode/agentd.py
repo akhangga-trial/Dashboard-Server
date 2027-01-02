@@ -2910,12 +2910,25 @@ def server_arch():
     return _arch[0]
 
 
-def first_line(cmd, timeout=20):
+def first_line(cmd, timeout=20, user="nobody"):
+    """Baris pertama keluaran perintah cek versi. Tidak pernah sebagai root, dan HOME bukan folder yang
+    bisa diisi agent: /tmp layanan ini dipakai bersama proses agent, dan Python, npm, dan git membaca
+    pengaturan (bahkan kode) dari HOME. Untuk nobody, HOME = folder baru yang dihapus lagi."""
+    home = None
     try:
+        pw = pwd.getpwnam(user)
+        if user == "nobody":
+            home = tempfile.mkdtemp(prefix="sd-versi-")
+            os.chown(home, pw.pw_uid, pw.pw_gid)
         r = subprocess.run(["bash", "-c", cmd], stdin=subprocess.DEVNULL, capture_output=True,
-                           timeout=timeout, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp"})
+                           timeout=timeout, cwd="/", user=pw.pw_uid, group=pw.pw_gid, extra_groups=[],
+                           env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONNOUSERSITE": "1",
+                                "HOME": home or pw.pw_dir})
     except Exception:
         return ""
+    finally:
+        if home:
+            shutil.rmtree(home, ignore_errors=True)
     out = r.stdout.decode("utf-8", "replace").strip().splitlines()
     return out[0][:120] if r.returncode == 0 and out else ""
 
@@ -2949,7 +2962,7 @@ def tool_version(t):
                 return str(json.load(f).get("displayVersion") or "")[:40]
         except (OSError, ValueError, AttributeError):
             return ""
-    return first_line(t["ver"])
+    return first_line(t["ver"], user=t.get("ver_user", "nobody"))
 
 
 def tool_state(t):
@@ -5262,8 +5275,10 @@ _cu_cache = {}
 def claude_usage(user):
     """Hasil disimpan 10 menit per user (tiap panggilan menyalakan satu proses claude).
     `claude -p /usage` sebagai user itu: tidak memanggil model. Plugin dimatikan supaya plugin
-    seperti Telegram tidak ikut menyala dan merebut bot dari sesi yang sedang berjalan."""
-    script = ("cd /tmp && exec ~/.local/bin/claude -p /usage --settings '{\"enabledPlugins\":{}}' "
+    seperti Telegram tidak ikut menyala dan merebut bot dari sesi yang sedang berjalan. Dijalankan di /
+    dan hanya dengan pengaturan user: /tmp dipakai bersama proses agent lain, yang bisa menaruh
+    .claude/settings.json berisi hook di sana."""
+    script = ("cd / && exec ~/.local/bin/claude -p /usage --setting-sources user --settings '{\"enabledPlugins\":{}}' "
               "--strict-mcp-config --mcp-config '{\"mcpServers\":{}}'")
     c = _cu_cache.get(user)
     if c and time.time() - c[0] < 600:

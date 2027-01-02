@@ -18,7 +18,8 @@
   papan lanjut NOMOR ["RINGKASAN"]             langkahmu selesai, pindah ke langkah berikutnya
   papan minta NOMOR "PERTANYAAN"               minta persetujuan pemilik (dikirim ke Telegram)
   papan putus NOMOR setuju|revisi|batal ["ALASAN"]
-                                               catat keputusan pemilik yang ia kirim lewat Telegram
+                                               catat keputusan pemilik yang ia kirim lewat Telegram;
+                                               untuk sebagian agent, setuju hanya bisa dari dashboard
   papan selesai NOMOR ["RINGKASAN"]            tutup tiket; bila pemeriksaan hasil dinyalakan
                                                pemilik, hasil diperiksa agent lain dulu
 

@@ -245,7 +245,9 @@ papan bantuan              # semua perintah
 
 Identitas agent diambil dari user Linux pemanggil, bukan dari isi perintah.
 
-Langkah yang butuh persetujuan hanya bisa disetujui pemilik dari dashboard.
+Untuk agent utama OpenClaw dan Hermes, persetujuan hanya bisa diberikan pemilik dari dashboard. Balasan "setuju" di
+Telegram tidak cukup, karena pesan itu lewat agent; mereka hanya bisa mencatat revisi atau pembatalan (`papan putus`).
+Agent unit (user Linux sendiri) dan koordinator masih boleh mencatat persetujuan. Daftarnya: `SETUJU_DASHBOARD` di `papan.py`.
 
 Ruang koordinator (di server asal: Claude Code sebagai user `claude`) boleh:
 - melihat semua ruang kerja dengan `papan ruang`;

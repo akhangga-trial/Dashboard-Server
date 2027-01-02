@@ -6,7 +6,8 @@ Dipakai oleh agentd (root). Dua pintu masuk:
 - dashboard (soket kendali agentd): melihat papan, menyetujui, meminta revisi, membuat tugas, mengunggah berkas;
 - agent (soket papan; identitas dari SO_PEERCRED, hanya user agent yang punya ruang kerja di WS):
   perintah `papan` di server. Agent mengurus ruang kerjanya sendiri dan tidak bisa melewati
-  langkah persetujuan kecuali mencatat keputusan pemilik dari Telegram. Di ruang kerja agent lain
+  langkah persetujuan kecuali mencatat keputusan pemilik dari Telegram; agent di SETUJU_DASHBOARD hanya
+  boleh mencatat revisi dan pembatalan, persetujuannya dari dashboard. Di ruang kerja agent lain
   (`papan --ruang X`) ia hanya boleh bertindak sesuai struktur organisasi yang diatur pemilik:
   atasan memerintah dan mengelola bawahannya, ditambah pengecualian. Memajukan atau menutup
   langkah tetap milik agent pemilik ruang kerja. Kabar tiket kiriman kembali ke pengirimnya.
@@ -19,11 +20,13 @@ import json
 import os
 import pwd
 import re
+import select
 import shutil
 import socket
 import socketserver
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -86,6 +89,9 @@ STATUSES = ("antre", "kerja", "tunggu", "selesai", "batal")
 # Semua yang bisa disesuaikan pemilik dari dashboard: identitas & menu (umum), tampilan papan dan
 # isian tiket (papan), ruang kerja + alur (ruang), kabar (kabar). Kode hanya memuat bawaan netral.
 SYSTEM_USER = {"openclaw": "openclaw", "hermes": "hermes", "claude": "claude"}
+# User Linux agent yang tidak boleh mencatat "setuju" (isi pesan Telegram lewat agent, jadi tidak bisa
+# dibuktikan berasal dari pemilik). Agent unit (user sendiri) dan koordinator tidak termasuk.
+SETUJU_DASHBOARD = ("openclaw", "hermes")
 # Diisi agentd: fungsi(id agent OpenClaw) -> (user Linux, id asli) untuk agent unit ("yhc~lead"),
 # atau None untuk agent OpenClaw pusat.
 UNIT_OF = None
@@ -1648,46 +1654,89 @@ def finish_file(t, path, name, by):
     return f
 
 
-def copy_from_agent(t, user, src, by):
-    """Salin berkas agent ke lampiran tiket. Dibaca oleh proses yang berjalan sebagai user agent."""
-    if not isinstance(src, str) or not os.path.isabs(src):
-        raise Err("path berkas harus absolut")
-    name = unique_name(t, clean_name(src))
-    dest = os.path.join(ticket_dir(t["id"]), name)
+# Dijalankan sebagai user agent. O_NONBLOCK + cek jenis berkas: FIFO atau perangkat ditolak, bukan ditunggu.
+BACA_AGENT = """
+import os, shutil, stat, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit(4)
+with os.fdopen(fd, "rb") as f:
+    shutil.copyfileobj(f, sys.stdout.buffer, 1 << 20)
+"""
+TULIS_AGENT = """
+import os, shutil, stat, sys
+os.umask(0o027)
+os.makedirs(sys.argv[1], exist_ok=True)
+fd = os.open(os.path.join(sys.argv[1], sys.argv[2]), os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY, 0o640)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit(4)
+os.ftruncate(fd, 0)
+with os.fdopen(fd, "wb") as f:
+    shutil.copyfileobj(sys.stdin.buffer, f, 1 << 20)
+"""
+SALIN_DETIK = 300      # batas waktu menyalin semua berkas dalam satu permintaan
+salin_antre = {}       # user -> kunci: satu penyalinan sekaligus per user agent
+
+
+def sebagai(user, kode, *args):
     pw = pwd.getpwnam(user)
-    p = subprocess.Popen(["/bin/cat", "--", src], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         stdin=subprocess.DEVNULL, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/",
-                         env={"PATH": "/usr/bin:/bin"})
-    size, ok = 0, True
-    with open(dest, "wb") as out:
-        while True:
-            b = p.stdout.read(1 << 20)
-            if not b:
-                break
-            size += len(b)
-            if size > FILE_MAX:
-                ok = False
-                p.kill()
-                break
-            out.write(b)
-    rc = p.wait()
-    if not ok or rc != 0:
-        os.unlink(dest)
-        raise Err("berkas terlalu besar (maks 500 MB)" if not ok else "berkas %s tidak bisa dibaca" % src)
-    f = finish_file(t, dest, name, by)
-    f["local"] = src if user == WS[t["ws"]]["user"] else ""
-    return f
+    return {"args": ["/usr/bin/python3", "-I", "-c", kode] + list(args), "user": pw.pw_uid, "group": pw.pw_gid,
+            "extra_groups": [], "cwd": "/", "env": {"PATH": "/usr/bin:/bin"}}
+
+
+def stage_from_agent(user, src, batas):
+    """Salin berkas agent ke berkas sementara milik root. Dipanggil TANPA memegang `lock`: lamanya
+    ditentukan agent. Mengembalikan path sementaranya."""
+    if not isinstance(src, str) or not os.path.isabs(src) or "\0" in src:
+        raise Err("path berkas harus absolut")
+    d = os.path.join(PDIR, "masuk")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d)
+    err = ""
+    try:
+        with os.fdopen(fd, "wb") as out:
+            p = subprocess.Popen(stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                 **sebagai(user, BACA_AGENT, src))
+            try:
+                size, pipa = 0, p.stdout.fileno()
+                while True:
+                    sisa = batas - time.monotonic()
+                    if sisa <= 0 or not select.select([pipa], [], [], sisa)[0]:
+                        err = "berkas %s terlalu lama dibaca" % src
+                        break
+                    b = os.read(pipa, 1 << 20)
+                    if not b:
+                        break
+                    size += len(b)
+                    if size > FILE_MAX:
+                        err = "berkas terlalu besar (maks 500 MB)"
+                        break
+                    out.write(b)
+                if not err and p.wait(timeout=10) != 0:
+                    err = "berkas %s tidak bisa dibaca (harus berkas biasa)" % src
+            except subprocess.TimeoutExpired:
+                err = "berkas %s tidak bisa dibaca" % src
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                p.stdout.close()
+        if err:
+            raise Err(err)
+        return tmp
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def copy_to_agent(t, src, name):
-    """Taruh salinan unggahan pemilik di home agent, ditulis sebagai user agent."""
+    """Taruh salinan berkas di home agent, ditulis sebagai user agent. Panggil TANPA memegang `lock`."""
     w = WS[t["ws"]]
-    pw = pwd.getpwnam(w["user"])
-    d = os.path.join(pw.pw_dir, "papan", t["id"])
+    d = os.path.join(pwd.getpwnam(w["user"]).pw_dir, "papan", t["id"])
     with open(src, "rb") as f:
-        r = subprocess.run(["/bin/sh", "-c", 'umask 027; mkdir -p -- "$1" && cat > "$1/$2"', "sh", d, name],
-                           stdin=f, capture_output=True, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[],
-                           cwd="/", env={"PATH": "/usr/bin:/bin"}, timeout=300)
+        try:
+            r = subprocess.run(stdin=f, capture_output=True, timeout=SALIN_DETIK, **sebagai(w["user"], TULIS_AGENT, d, name))
+        except subprocess.TimeoutExpired:
+            return None
     return os.path.join(d, name) if r.returncode == 0 else None
 
 
@@ -1772,6 +1821,11 @@ def send_owner(ws, lines):
     if w["system"] in ("claude", "cli"):
         notify("setuju", "🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard, atau balas ke Claude." %
                (w["label"], len(lines), "\n".join(lines)))
+        return
+    if w["user"] in SETUJU_DASHBOARD:
+        notify("setuju", "🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard. Untuk revisi atau "
+               "batal, boleh juga balas ke %s, misalnya \"revisi %s: alasannya\"." %
+               (w["label"], len(lines), "\n".join(lines), w["main"], lines[0].split()[1]), ws=ws)
         return
     msg = ("🟡 Papan Tugas · %s: %d tiket menunggu Anda\n\n%s\n\nSetujui di dashboard, atau balas ke %s, "
            "misalnya \"setuju %s\" atau \"revisi %s: alasannya\"." %
@@ -2016,7 +2070,9 @@ def op_papan_upload(req):
             dest = os.path.join(ticket_dir(t["id"]), name)
             shutil.copyfile(src, dest, follow_symlinks=False)
             f = finish_file(t, dest, name, OWNER)
-            at = copy_to_agent(t, dest, name)
+            save()
+        at = copy_to_agent(t, dest, name)  # di luar lock: folder tujuannya milik agent
+        with lock:
             f["local"] = at or ""
             save()
             tell_agent(t, "%s mengunggah %s. %s" % (OWNER, name, "Salinannya: " + at if at else
@@ -2375,6 +2431,8 @@ def a_update(ws, req):
                       "meminta persetujuan dan `papan selesai` untuk menutup")
         if t["status"] == "tunggu":
             raise Err("tiket sedang menunggu keputusan %s" % OWNER)
+        if t["status"] in ("selesai", "batal"):
+            raise Err("tiket sudah ditutup; buat tiket baru bila masih ada pekerjaan")
         boleh_jalan(t)
         t["status"] = st
         changed.append("status: " + st)
@@ -2403,6 +2461,8 @@ def a_next(ws, req):
     t = find(req.get("id"), ws)
     if t["kind"] != "alur":
         raise Err("tiket ini bukan tiket alur; pakai `papan selesai` atau `papan minta`")
+    if t["status"] == "tunggu":
+        raise Err("tiket sedang menunggu keputusan %s" % OWNER)
     if t["status"] in ("selesai", "batal"):
         raise Err("tiket sudah ditutup")
     boleh_jalan(t)
@@ -2435,25 +2495,55 @@ def a_ask(ws, req):
 
 
 def a_attach(ws, req):
-    t = find(req.get("id"), ws)
+    """Mengatur `lock` sendiri (lihat AgentHandler): menyalin berkas agent tidak boleh menahan papan."""
+    with lock:
+        t = find(req.get("id"), ws)
     paths = req.get("paths")
     if not isinstance(paths, list) or not paths or len(paths) > 20:
         raise Err("sebutkan 1 sampai 20 berkas")
     user = WS[req.get("_actor") or ws]["user"]
-    files = [copy_from_agent(t, user, p, by_of(ws, req)) for p in paths]
+    with olock:
+        antre = salin_antre.setdefault(user, threading.Lock())
+    if not antre.acquire(timeout=60):
+        raise Err("lampiran lain masih disalin; coba lagi sebentar")
+    tmps, files = [], []
+    try:
+        batas = time.monotonic() + SALIN_DETIK
+        for p in paths:
+            tmps.append(stage_from_agent(user, p, batas))
+        with lock:
+            t = find(req.get("id"), ws)
+            for p, tmp in zip(paths, tmps):
+                name = unique_name(t, clean_name(p))
+                dest = os.path.join(ticket_dir(t["id"]), name)
+                os.replace(tmp, dest)
+                f = finish_file(t, dest, name, by_of(ws, req))
+                f["local"] = p if user == WS[t["ws"]]["user"] else ""
+                files.append(f)
+            save()
+    finally:
+        antre.release()
+        for tmp in tmps:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
     if req.get("_by"):
         # Lampiran dari agent lain: taruh salinannya juga di home agent pemilik tiket.
-        got = []
-        for f in files:
-            at = copy_to_agent(t, os.path.join(ticket_dir(t["id"]), f["name"]), f["name"])
-            f["local"] = at or ""
-            got.append(at or "%s (hanya di dashboard)" % f["name"])
-        tell_agent(t, "%s melampirkan: %s" % (req["_by"], ", ".join(got)))
+        lokal = [copy_to_agent(t, os.path.join(FILES, t["id"], f["name"]), f["name"]) for f in files]
+        with lock:
+            for f, at in zip(files, lokal):
+                f["local"] = at or ""
+            save()
+            tell_agent(t, "%s melampirkan: %s" % (req["_by"], ", ".join(
+                at or "%s (hanya di dashboard)" % f["name"] for f, at in zip(files, lokal))))
     return {"files": files}
 
 
 def a_decide(ws, req):
+    """Catat keputusan pemilik dari Telegram. Yang dinilai pelakunya (_actor), bukan ruang kerja tiketnya."""
     t = find(req.get("id"), ws)
+    if req.get("decision") == "setuju" and WS[req.get("_actor") or ws]["user"] in SETUJU_DASHBOARD:
+        raise Err("persetujuan hanya bisa diberikan %s di dashboard%s; minta ia menekan Setujui di sana" %
+                  (OWNER, " (%s)" % link(t["id"]) if link(t["id"]) else ", menu Papan Tugas"))
     line = decide(t, req.get("decision"), req.get("reason"),
                   "%s (lewat Telegram, dicatat %s)" % (OWNER, by_of(ws, req)))
     if req.get("_by"):
@@ -2513,10 +2603,13 @@ class AgentHandler(socketserver.StreamRequestHandler):
                                target, WS[target]["main"]))
                 req["_by"] = WS[ws]["main"]
             req["_actor"] = ws
-            with lock:
+            if fn is a_attach:
                 res = fn(target, req)
-                if req.get("op") not in READ_OPS:
-                    save()
+            else:
+                with lock:
+                    res = fn(target, req)
+                    if req.get("op") not in READ_OPS:
+                        save()
             if req.get("op") not in READ_OPS and not (req.get("op") == "inbox" and not res.get("items")):
                 print("papan: agent %s→%s %s %s" % (ws, target, req.get("op"), req.get("id", "")), flush=True)
         except Err as e:
