@@ -35,7 +35,7 @@ def main():
     if "--off" in sys.argv:
         if os.path.exists(PATH):
             os.unlink(PATH)
-        print("Kode HP dimatikan. Login berikutnya hanya bisa melihat, tidak bisa mengendalikan agent.")
+        print("Kode HP dimatikan. Semua sesi berakhir; login berikutnya hanya bisa melihat, tidak bisa mengendalikan agent.")
         return
     secret = base64.b32encode(secrets.token_bytes(20)).decode()
     label = urllib.parse.quote("Dashboard Server:admin")
@@ -61,7 +61,7 @@ def main():
             os.chown(tmp, 0, grp.getgrnam("srvdash").gr_gid)
             os.chmod(tmp, 0o640)
             os.replace(tmp, PATH)
-            print("\nCocok. Kode HP aktif. Keluar dari dashboard lalu masuk lagi dengan password + kode.")
+            print("\nCocok. Kode HP aktif. Semua sesi lama berakhir; masuk lagi dengan password + kode.")
             return
         print("Tidak cocok, coba lagi dengan angka yang baru.")
     sys.exit("Gagal tiga kali. Tidak ada yang diubah.")

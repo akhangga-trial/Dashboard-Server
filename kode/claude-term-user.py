@@ -108,8 +108,8 @@ def main():
         if d["users"].pop(name, None) is None:
             sys.exit("Akun %s tidak ada." % name)
         save(d)
-        print("Akun %s dihapus. Sesi terminalnya ikut berakhir (terminal yang sedang terbuka putus "
-              "saat dimuat ulang)." % name)
+        print("Akun %s dihapus. Sesi terminalnya ikut berakhir, terminal yang sedang terbuka "
+              "putus dalam beberapa detik." % name)
 
 
 if __name__ == "__main__":

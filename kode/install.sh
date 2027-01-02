@@ -87,6 +87,8 @@ ExecStart=/usr/bin/python3 /opt/server-dash/agentd.py
 Restart=always
 RestartSec=5
 MemoryMax=512M
+# Proses agent yang menghabiskan memori dihentikan sendiri, layanan ini tetap jalan.
+OOMPolicy=continue
 PrivateTmp=yes
 ProtectSystem=strict
 ReadWritePaths=-/home/openclaw -/home/hermes /var/lib/server-dash /var/lib/server-dash-papan

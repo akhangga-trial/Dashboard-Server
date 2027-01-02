@@ -73,7 +73,7 @@ PROXIES = {
 # dibuat root dengan `claude-term-user add NAMA`. Sesi terminal terikat ke sesi dashboard.
 TERM_USERS = os.path.join(CONF, "claude-term.json")
 TERM_TTL = 4 * 3600
-term_sessions = {}  # token -> (kedaluwarsa, nama, token sesi dashboard)
+term_sessions = {}  # token -> (kedaluwarsa, nama, token sesi dashboard, sidik akun)
 term_last_step = {}  # nama -> langkah TOTP terakhir yang dipakai
 PROXY_MAX_BODY = 64 * 1024 * 1024
 # Header yang tidak diteruskan ke Hermes (diganti atau memang per-sambungan).
@@ -221,6 +221,22 @@ def check_password(pw):
         return False
 
 
+def sidik():
+    """Sidik password + kode HP yang berlaku. Disimpan di tiap sesi: begitu salah satunya diganti atau
+    dimatikan, semua sesi lama berakhir."""
+    return hashlib.sha256(b"\0".join(read_file(os.path.join(CONF, f)) or b"" for f in ("passwd", "totp"))).hexdigest()
+
+
+def sidik_term(name):
+    """Sidik data akun Terminal Claude; None bila akunnya tidak ada."""
+    try:
+        with open(TERM_USERS) as f:
+            u = json.load(f).get("users", {}).get(name)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return hashlib.sha256(json.dumps(u, sort_keys=True).encode()).hexdigest() if u else None
+
+
 def totp_secret():
     rec = read_file(os.path.join(CONF, "totp"), "r")
     return rec.strip() if rec and rec.strip() else None
@@ -349,11 +365,19 @@ def proxy_prefix(path):
     return None
 
 
-def pump(src, dst):
-    """Salin byte dari src ke dst sampai src menutup."""
+CEK_SESI = 5  # detik antara pemeriksaan ulang sesi selama sambungan panjang terbuka
+
+
+def pump(src, dst, masih):
+    """Salin byte dari src ke dst sampai src menutup atau sesinya berakhir."""
+    cek = time.monotonic()
     try:
         while True:
             b = src.recv(65536)
+            if time.monotonic() - cek >= CEK_SESI:
+                cek = time.monotonic()
+                if not masih():
+                    break
             if not b:
                 break
             dst.sendall(b)
@@ -382,16 +406,26 @@ def listener_ok(port, user):
     return uids == {want}
 
 
-def tunnel(client, back):
-    """Salin dua arah (WebSocket) dalam satu thread; client adalah soket TLS."""
+def tunnel(client, back, masih):
+    """Salin dua arah (WebSocket) dalam satu thread; client adalah soket TLS. Diputus begitu sesinya
+    berakhir (keluar, kedaluwarsa, akun dihapus, atau password/kode diganti)."""
+    cek = aktif = time.monotonic()
     try:
         while True:
+            now = time.monotonic()
+            if now - cek >= CEK_SESI:
+                cek = now
+                if not masih():
+                    break
             if client.pending():
                 ready = [client]
             else:
-                ready = select.select([client, back], [], [], 3600)[0]
+                ready = select.select([client, back], [], [], CEK_SESI)[0]
                 if not ready:
-                    break
+                    if now - aktif > 3600:
+                        break
+                    continue
+            aktif = now
             if client in ready:
                 b = client.recv(65536)
                 if not b:
@@ -441,14 +475,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return v
         return None
 
+    def handle_one_request(self):
+        c = getattr(self.server, "conns", {}).get(self.client_address)
+        if c:
+            c["t"] = time.monotonic()
+        super().handle_one_request()
+
     def session(self):
+        s = self.cek_session()
+        c = getattr(self.server, "conns", {}).get(self.client_address)
+        if c:
+            c["auth"] = bool(s)  # sambungan tanpa login dibatasi jumlah dan waktunya (lihat Server)
+        return s
+
+    def cek_session(self):
         tok = self.token()
         if not tok:
             return None
-        now = time.time()
+        now, sd = time.time(), sidik()
         with lock:
             s = sessions.get(tok)
-            if s and s[0] > now:
+            if s and s[0] > now and s[2] == sd:
                 return s
             sessions.pop(tok, None)
         return None
@@ -473,12 +520,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 term_sessions.pop(tok, None)
                 return None
-        try:  # akun yang sudah dihapus langsung kehilangan aksesnya
-            with open(TERM_USERS) as f:
-                if t[1] in json.load(f).get("users", {}):
-                    return t
-        except (OSError, ValueError):
-            pass
+        if t[3] and sidik_term(t[1]) == t[3]:  # akun dihapus atau dibuat ulang: aksesnya langsung berakhir
+            return t
         with lock:
             term_sessions.pop(tok, None)
         return None
@@ -668,6 +711,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             lines.append("Upgrade: websocket")
 
         client = self.connection
+
+        def masih():
+            return bool(self.session()) and (not cfg.get("term") or bool(self.term_session()))
         try:
             if "unix" in cfg:
                 back = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -750,9 +796,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             client.sendall(("\r\n".join(out) + "\r\n\r\n").encode("latin-1") + rest)
             if switched:
                 back.settimeout(120)
-                tunnel(client, back)
+                tunnel(client, back, masih)
             else:
-                pump(back, client)
+                pump(back, client, masih)
         except OSError:
             pass
         finally:
@@ -961,15 +1007,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if n < 0 or n > (MAX_JSON if is_api else 4096) or not self.same_origin():
             self.close_connection = True
             return self.send_body(400, b"Permintaan ditolak", "text/plain; charset=utf-8")
+        if is_api and not (self.headers.get("X-Dash") == "1" and (self.session() or (0, 0))[1]):
+            # Belum login penuh: isi yang besar tidak dibaca; yang kecil dibuang supaya jawabannya sampai.
+            if n > 65536:
+                self.close_connection = True
+            else:
+                self.rfile.read(n)
+            if self.headers.get("X-Dash") != "1":
+                return self.send_json(400, {"error": "permintaan ditolak"})
+            self.need_ctl()
+            return
         body = self.rfile.read(n).decode("utf-8", "replace")
         ip = self.client_address[0]
         now = time.time()
 
         if is_api:
-            if self.headers.get("X-Dash") != "1":
-                return self.send_json(400, {"error": "permintaan ditolak"})
-            if not self.need_ctl():
-                return
             try:
                 req = json.loads(body)
                 if not isinstance(req, dict):
@@ -1032,6 +1084,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not os.path.exists(TERM_USERS):
                 return self.redirect("/claude-term-login?e=3")
             form = urllib.parse.parse_qs(body)
+            sd = sidik_term(form.get("name", [""])[0].strip())
             name = term_check(form.get("name", [""])[0].strip(), form.get("password", [""])[0],
                               form.get("code", [""])[0], now)
             if not name:
@@ -1046,7 +1099,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 fails.pop(key, None)
                 for k in [k for k, v in term_sessions.items() if v[0] < now]:
                     del term_sessions[k]
-                term_sessions[tok] = (now + TERM_TTL, name, self.token())
+                term_sessions[tok] = (now + TERM_TTL, name, self.token(), sd)
             note_login(ip, True, name, "Terminal Claude")
             print("login terminal berhasil:", name, "dari", ip, flush=True)
             cookie = "sd_term=%s; Path=/; Max-Age=%d; HttpOnly; Secure; SameSite=Strict" % (tok, TERM_TTL)
@@ -1068,6 +1121,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 print("login ditolak (terkunci) dari", ip, flush=True)
                 return self.redirect("/login?e=2")
             form = urllib.parse.parse_qs(body)
+            sd = sidik()
             ok = check_password(form.get("password", [""])[0])
             if ok is None:
                 return self.redirect("/login?e=3")
@@ -1087,7 +1141,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 fails.pop(ip, None)
                 for k in [k for k, v in sessions.items() if v[0] < now]:
                     del sessions[k]
-                sessions[tok] = (now + SESSION_TTL, bool(secret))
+                sessions[tok] = (now + SESSION_TTL, bool(secret), sd)
             note_login(ip, True)
             print("login berhasil dari", ip, "(dengan kode HP)" if secret else "(tanpa kode HP, hanya tampilan)", flush=True)
             cookie = "sd_session=%s; Path=/; Max-Age=%d; HttpOnly; Secure; SameSite=Strict" % (tok, SESSION_TTL)
@@ -1097,26 +1151,83 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 class Server(http.server.ThreadingHTTPServer):
+    """Tiap sambungan memakai satu thread, dan unit ini dibatasi 128 thread (TasksMax). Supaya orang tanpa
+    login tidak bisa menghabiskannya: sambungan tanpa login paling banyak TAMU_MAX (bila penuh, yang terlama
+    dari alamat terbanyak diputus untuk memberi tempat) dan tiap permintaannya dibatasi TAMU_DETIK."""
     daemon_threads = True
-    request_queue_size = 32
+    request_queue_size = 128
+    TAMU_MAX = 40
+    TOTAL_MAX = 110
+    TAMU_DETIK = 45
 
     def __init__(self, addr, handler, ctx):
         self.ctx = ctx
+        self.conns = {}  # alamat klien -> {"s": soket, "t": mulai permintaan, "auth": sudah login, "mati": diputus}
+        self.conns_lock = threading.Lock()
         super().__init__(addr, handler)
+        threading.Thread(target=self.sapu, daemon=True).start()
+
+    def putus(self, c):
+        c["mati"] = True
+        try:  # lewat kelas dasar: aman untuk SSLSocket yang sedang dibaca thread lain
+            socket.socket.shutdown(c["s"], socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def sapu(self):
+        while True:
+            time.sleep(2)
+            with self.conns_lock:
+                for c in self.conns.values():
+                    if not c["auth"] and not c["mati"] and time.monotonic() - c["t"] > self.TAMU_DETIK:
+                        self.putus(c)
+
+    def process_request(self, request, client_address):
+        with self.conns_lock:
+            tamu = [(k, c) for k, c in self.conns.items() if not c["auth"] and not c["mati"]]
+            if tamu and (len(tamu) >= self.TAMU_MAX or len(self.conns) >= self.TOTAL_MAX):
+                n = {}
+                for k, _ in tamu:
+                    n[k[0]] = n.get(k[0], 0) + 1
+                self.putus(max(tamu, key=lambda x: (n[x[0][0]], -x[1]["t"]))[1])
+            penuh = len(self.conns) >= self.TOTAL_MAX + 8
+            if not penuh:
+                self.conns[client_address] = {"s": request, "t": time.monotonic(), "auth": False, "mati": False}
+        if penuh:
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.lepas(client_address)
+            raise
+
+    def lepas(self, client_address):
+        with self.conns_lock:
+            self.conns.pop(client_address, None)
 
     # Jabat tangan TLS dilakukan di thread masing-masing sambungan, supaya satu
     # klien yang lambat tidak menahan klien lain.
     def process_request_thread(self, request, client_address):
         try:
-            request.settimeout(10)
-            request = self.ctx.wrap_socket(request, server_side=True)
-        except Exception:
             try:
-                request.close()
+                request.settimeout(10)
+                # Jabat tangan setelah soket baru dicatat, supaya putus() mengenai soket yang benar.
+                request = self.ctx.wrap_socket(request, server_side=True, do_handshake_on_connect=False)
+                with self.conns_lock:
+                    c = self.conns[client_address]
+                    c["s"] = request
+                    if c["mati"]:
+                        raise OSError("diputus")
+                request.do_handshake()
             except Exception:
-                pass
-            return
-        super().process_request_thread(request, client_address)
+                try:
+                    request.close()
+                except Exception:
+                    pass
+                return
+            super().process_request_thread(request, client_address)
+        finally:
+            self.lepas(client_address)
 
     def handle_error(self, request, client_address):
         pass

@@ -21,6 +21,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import papan  # jalankan(): keluaran perintah dibatasi
+
 GW_FILE = os.environ.get("SD_GATEWAYS", "/var/lib/server-dash/gateways.json")
 OC_HOME = os.environ.get("SD_GW_HOME", "/var/lib/server-dash/sambung")
 RUN_AS = os.environ.get("SD_GW_USER", "nobody")
@@ -204,8 +206,7 @@ def oc_call(g, method, params=None, timeout=30):
            "--params", json.dumps(params or {})]
     try:
         with _oc_sem:
-            r = subprocess.run(cmd, env=env, cwd=OC_HOME, capture_output=True, timeout=timeout + 45,
-                               stdin=subprocess.DEVNULL, **kw)
+            r = papan.jalankan(cmd, env=env, cwd=OC_HOME, timeout=timeout + 45, **kw)
     except subprocess.TimeoutExpired:
         raise Err("gateway %s tidak menjawab" % (g.get("label") or g["key"]))
     except FileNotFoundError:

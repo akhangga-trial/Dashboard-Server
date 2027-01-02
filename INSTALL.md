@@ -278,7 +278,7 @@ ttyd hanya mendengar di soket Unix `/run/claude-term/ttyd.sock`. Soket itu hanya
 
 Untuk akun lain:
 - `claude-term-user list` melihat daftar akun;
-- `claude-term-user del NAMA` menghapus akun dan langsung memutus sesinya.
+- `claude-term-user del NAMA` menghapus akun dan memutus sesinya, termasuk terminal yang sedang terbuka (paling lama beberapa detik).
 
 Kalau user atau nama sesi tmux Anda berbeda, jalankan dengan `CLAUDE_USER=...` dan ubah `tmux attach -t telegram` di
 skrip.

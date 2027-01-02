@@ -222,9 +222,28 @@ papan.UNIT_OF = unit_of
 
 def run_as(user, args, data=None):
     pw = pwd.getpwnam(user)
-    return subprocess.run([sys.executable, FILEOP] + args, input=data, capture_output=True,
+    return papan.jalankan([sys.executable, FILEOP] + args, input=data,
                           user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/",
                           env={"PATH": "/usr/bin:/bin", "HOME": pw.pw_dir}, timeout=20)
+
+
+def tar_as(user, args, berkas, tulis=False, timeout=300):
+    """tar sebagai pemilik foldernya (bukan root, supaya symlink buatan agent tidak membawa tulisan ke
+    home user lain). Arsipnya milik root: dibuka di sini dan disambungkan lewat stdin/stdout."""
+    pw = pwd.getpwnam(user)
+    with open(berkas, "xb" if tulis else "rb") as f:
+        return subprocess.run(["tar"] + args, stdin=subprocess.DEVNULL if tulis else f,
+                              stdout=f if tulis else subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/", timeout=timeout,
+                              env={"PATH": "/usr/bin:/bin", "HOME": pw.pw_dir})
+
+
+def rm_as(user, path):
+    pw = pwd.getpwnam(user)
+    subprocess.run(["rm", "-rf", "--one-file-system", "--", path], stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, user=pw.pw_uid, group=pw.pw_gid,
+                   extra_groups=[], cwd="/", timeout=120, env={"PATH": "/usr/bin:/bin", "HOME": pw.pw_dir})
+    return not os.path.lexists(path)
 
 
 def read_file(user, path):
@@ -644,8 +663,7 @@ def oc_cli(script, data=None, timeout=60, unit=""):
     user unitnya). `script` hanya boleh berisi teks tetap dan nilai yang sudah lolos ID_RE;
     isi pesan lewat stdin."""
     kw = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
-    return subprocess.run(["runuser", "-l", oc_inst(unit)["user"], "-c", script],
-                          capture_output=True, timeout=timeout, **kw)
+    return papan.jalankan(["runuser", "-l", oc_inst(unit)["user"], "-c", script], timeout=timeout, **kw)
 
 
 def oid(a):
@@ -1101,8 +1119,7 @@ print(json.dumps([list(r) for r in c.execute(q, (cut,))]))
 
 
 def hm_cli(script, timeout=60):
-    return subprocess.run(["runuser", "-l", "hermes", "-c", script], stdin=subprocess.DEVNULL,
-                          capture_output=True, timeout=timeout)
+    return papan.jalankan(["runuser", "-l", "hermes", "-c", script], timeout=timeout)
 
 
 def tok(t):
@@ -1140,7 +1157,7 @@ def oc_usage(aid, start, end, unit=""):
 def hermes_usage():
     """Pemakaian per profil Hermes, dibaca dari state.db (hanya-baca) sebagai user hermes."""
     pw = pwd.getpwnam("hermes")
-    r = subprocess.run([sys.executable, "-c", HERMES_USAGE_PY, str(USAGE_DAYS)], capture_output=True,
+    r = papan.jalankan([sys.executable, "-c", HERMES_USAGE_PY, str(USAGE_DAYS)],
                        user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/",
                        env={"PATH": "/usr/bin:/bin", "HOME": pw.pw_dir}, timeout=40)
     rows = json.loads(r.stdout.decode() or "null")
@@ -1545,10 +1562,9 @@ def op_sub_archive(req):
         d = os.path.join(ARCH, "%s-%d" % (a["id"], ts))
         os.makedirs(d, mode=0o700)
         members = [p.lstrip("/") for p in (ws, state) if os.path.exists(p)]
-        r = subprocess.run(["tar", "-C", "/", "-czf", os.path.join(d, "berkas.tar.gz")] + members,
-                           capture_output=True, timeout=300)
+        r = tar_as(SYSTEMS["openclaw"]["user"], ["-C", "/", "-czf", "-"] + members, os.path.join(d, "berkas.tar.gz"), True)
         if r.returncode not in (0, 1):  # 1: berkas berubah selagi dibaca (sqlite), arsip tetap jadi
-            print("galat tar:", r.stderr.decode("utf-8", "replace")[-300:], flush=True)
+            print("galat tar: kode", r.returncode, flush=True)
             raise Err("arsip gagal dibuat; agent tidak diubah")
         meta = {"id": a["id"], "name": a["name"], "emoji": a["emoji"], "model": a["model"],
                 "entry": ent, "handoff": a["id"] in allow_list(entries, main), "main": main,
@@ -1570,7 +1586,10 @@ def op_sub_archive(req):
                      "cabut serah-tugas")
         # Sisa folder state dipindah ke arsip supaya id yang sama bisa dibuat atau dipulihkan lagi.
         if os.path.exists(state):
-            shutil.move(state, os.path.join(d, "sisa-state"))
+            usr = SYSTEMS["openclaw"]["user"]
+            r = tar_as(usr, ["-C", "/", "-czf", "-", state.lstrip("/")], os.path.join(d, "sisa-state.tar.gz"), True)
+            if r.returncode not in (0, 1) or not rm_as(usr, state):
+                print("arsip openclaw/%s: sisa folder %s tidak terpindah" % (a["id"], state), flush=True)
     print("arsip openclaw/%s -> %s" % (a["id"], d), flush=True)
     get_agents(True)
     return {"archive": os.path.basename(d)}
@@ -1628,8 +1647,7 @@ def op_sub_restore(req):
             raise Err("sudah ada agent dengan id %s" % aid)
         if os.path.exists(ws) or os.path.exists("%s/agents/%s" % (OC_HOME, aid)):
             raise Err("folder agent %s masih ada di server; pulihkan manual" % aid)
-        r = subprocess.run(["tar", "-C", "/", "-xzf", os.path.join(d, "berkas.tar.gz"), ws.lstrip("/")],
-                           capture_output=True, timeout=300)
+        r = tar_as(SYSTEMS["openclaw"]["user"], ["-C", "/", "-xzf", "-", ws.lstrip("/")], os.path.join(d, "berkas.tar.gz"))
         if r.returncode != 0:
             raise Err("berkas arsip gagal dibuka")
         models = [x["id"] for x in oc_models()]
@@ -1914,10 +1932,9 @@ def op_team_archive(req):
         d = os.path.join(TEAM_ARCH, "%s-%d" % (mid, ts))
         os.makedirs(d, mode=0o700)
         if skill:
-            r = subprocess.run(["tar", "-C", TEAM_SKILLS, "-czf", os.path.join(d, "skill.tar.gz"), skill],
-                               capture_output=True, timeout=120)
+            r = tar_as("hermes", ["-C", TEAM_SKILLS, "-czf", "-", skill], os.path.join(d, "skill.tar.gz"), True)
             if r.returncode != 0:
-                print("galat tar:", r.stderr.decode("utf-8", "replace")[-300:], flush=True)
+                print("galat tar: kode", r.returncode, flush=True)
                 raise Err("arsip gagal dibuat; anggota tidak diubah")
         meta = {"id": mid, "spec": spec, "skill": skill, "archived": ts}
         with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
@@ -1936,8 +1953,8 @@ def op_team_archive(req):
             meta["roster"] = []
         with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, ensure_ascii=False, indent=1)
-        if skill:
-            shutil.rmtree(os.path.join(TEAM_SKILLS, skill))
+        if skill and not rm_as("hermes", os.path.join(TEAM_SKILLS, skill)):
+            print("arsip tim: folder skill %s tidak terhapus" % skill, flush=True)
     print("arsip anggota tim hermes/%s -> %s" % (mid, d), flush=True)
     return op_team({})
 
@@ -1967,8 +1984,7 @@ def op_team_restore(req):
         if skill and os.path.exists(os.path.join(TEAM_SKILLS, skill)):
             raise Err("folder skill %s masih ada; pulihkan manual" % skill)
         if skill:
-            r = subprocess.run(["tar", "-C", TEAM_SKILLS, "-xzf", os.path.join(d, "skill.tar.gz"), skill],
-                               capture_output=True, timeout=120)
+            r = tar_as("hermes", ["-C", TEAM_SKILLS, "-xzf", "-", skill], os.path.join(d, "skill.tar.gz"))
             if r.returncode != 0:
                 raise Err("berkas arsip gagal dibuka")
         hm_set_member(mid, spec)
@@ -1989,6 +2005,8 @@ def op_team_restore(req):
 HERMES_ESTOP = "/home/hermes/.hermes/ESTOP"
 APPROVAL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,120}$")
 DECISIONS = ("allow-once", "deny")
+APPROVAL_MAX = 20000
+ap_lengkap = {}  # id permintaan izin -> True bila isinya tampil utuh di dashboard
 STOP_ONLY = os.environ.get("SD_STOP_ONLY", "")
 
 
@@ -2093,13 +2111,22 @@ def build_work():
             for p in first_json(ap.stdout).get("approvals") or []:
                 if not isinstance(p, dict) or not APPROVAL_RE.match(str(p.get("id", ""))):
                     continue
-                detail = {k: p[k] for k in p if k != "id" and isinstance(p[k], (str, int, float, bool))}
-                for k in ("command", "request", "summary"):
-                    if isinstance(p.get(k), (dict, list)):
-                        detail[k] = json.dumps(p[k], ensure_ascii=False)[:1000]
+                # Pemilik harus melihat permintaan seutuhnya. Yang terlalu panjang ditandai dan hanya bisa ditolak.
+                detail, cut = {}, False
+                for k, v in p.items():
+                    if k == "id" or v is None:
+                        continue
+                    v = v if isinstance(v, (str, int, float, bool)) else json.dumps(v, ensure_ascii=False, indent=1)
+                    if isinstance(v, str) and len(v) > APPROVAL_MAX:
+                        v, cut = v[:APPROVAL_MAX] + "\n… (terpotong)", True
+                    detail[str(k)[:60]] = v
                 if key_u:
                     detail["unit"] = inst["label"]
-                out["approvals"].append({"id": oc_join(key_u, str(p["id"])), "detail": detail})
+                aid_ = oc_join(key_u, str(p["id"]))
+                if len(ap_lengkap) > 2000:
+                    ap_lengkap.clear()
+                ap_lengkap[aid_] = not cut
+                out["approvals"].append({"id": aid_, "detail": detail, "cut": cut})
         except Exception:
             out["errors"].append("Daftar permintaan izin %s tidak terbaca." % where)
     out["handoffs"] = sorted(out["handoffs"], key=lambda r: -(r["updated"] or 0))[:15]
@@ -2122,6 +2149,8 @@ def op_approval_resolve(req):
     if uk is None or not APPROVAL_RE.match(native) or dec not in DECISIONS:
         raise Err("permintaan tidak sah")
     oc_inst(uk)
+    if dec != "deny" and not ap_lengkap.get(pid):
+        raise Err("permintaan ini tidak tampil utuh di dashboard, jadi hanya bisa ditolak (muat ulang bila baru masuk)")
     r = oc_cli("openclaw approvals resolve %s %s --json" % (native, dec), timeout=60, unit=uk)
     print("izin %s: %s (kode %d)" % (pid, dec, r.returncode), flush=True)
     if r.returncode != 0:
@@ -2920,7 +2949,7 @@ def first_line(cmd, timeout=20, user="nobody"):
         if user == "nobody":
             home = tempfile.mkdtemp(prefix="sd-versi-")
             os.chown(home, pw.pw_uid, pw.pw_gid)
-        r = subprocess.run(["bash", "-c", cmd], stdin=subprocess.DEVNULL, capture_output=True,
+        r = papan.jalankan(["bash", "-c", cmd], maks=1 << 20,
                            timeout=timeout, cwd="/", user=pw.pw_uid, group=pw.pw_gid, extra_groups=[],
                            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONNOUSERSITE": "1",
                                 "HOME": home or pw.pw_dir})
@@ -3920,14 +3949,16 @@ def custom_conns(hc, oc):
             r = row(name, str(v.get("api") or v.get("url") or v.get("base_url") or "")[:200],
                     "anthropic" if "anthropic" in tr else "openai",
                     model_ids(v.get("models")) or model_ids([v.get("default_model")]))
-            r["hermes"] = {"enabled": v.get("enabled", True) not in (False, "false"), "key": bool(v.get("key_env"))}
+            r["hermes"] = {"enabled": v.get("enabled", True) not in (False, "false"), "key": bool(v.get("key_env")),
+                           "url": r["url"], "api": r["api"]}
     ocp = ((oc.get("models") or {}).get("providers") or {})
     items = [(n, v, True) for n, v in ocp.items()] + [(n, v, False) for n, v in custom_off().items() if n not in ocp]
     for name, v, on in items:
         if isinstance(name, str) and isinstance(v, dict):
-            r = row(name, str(v.get("baseUrl") or "")[:200],
-                    "anthropic" if str(v.get("api") or "").startswith("anthropic") else "openai", model_ids(v.get("models")))
-            r["openclaw"] = {"enabled": on, "key": bool(v.get("apiKey"))}
+            url, api = str(v.get("baseUrl") or "")[:200], "anthropic" if str(v.get("api") or "").startswith("anthropic") else "openai"
+            r = row(name, url, api, model_ids(v.get("models")))
+            r["openclaw"] = {"enabled": on, "key": bool(v.get("apiKey")), "url": url, "api": api}
+            r["beda"] = bool(r["hermes"]) and r["hermes"]["url"].rstrip("/") != url.rstrip("/")
     return sorted(rows.values(), key=lambda r: r["name"])
 
 
@@ -3937,6 +3968,28 @@ def env_get(key, user):
         if ln.startswith(key + "="):
             return ln[len(key) + 1:].strip() or None
     return None
+
+
+def asal(url):
+    """(skema, host, port) sebuah alamat; None bila tidak terbaca."""
+    import urllib.parse
+    try:
+        u = urllib.parse.urlsplit(url.strip())
+        return (u.scheme.lower(), u.hostname, u.port or {"http": 80, "https": 443}.get(u.scheme.lower())) if u.hostname else None
+    except ValueError:
+        return None
+
+
+def custom_key(cur, name, system, url):
+    """Key tersimpan koneksi custom di satu sistem, hanya bila alamatnya menuju server yang sama dengan yang
+    tersimpan di sistem itu. Tiap agent bisa mengubah alamat di pengaturannya sendiri, jadi key milik satu
+    sistem tidak boleh terkirim ke alamat dari sistem lain."""
+    x = (cur or {}).get(system)
+    if not x or not x["key"]:
+        return None
+    if asal(url) is None or asal(url) != asal(x["url"]):
+        raise Err("alamatnya berbeda dari yang tersimpan di %s; isi API key-nya lagi" % SYSTEMS[system]["label"])
+    return env_get(env_name(name), system)
 
 
 def oc_custom_unset(name):
@@ -3987,16 +4040,18 @@ def op_conn_custom_save(req):
     if not req.get("new") and not cur:
         raise Err("koneksi itu tidak ada")
     ev = env_name(name)
-    if not key and cur:
-        key = env_get(ev, "hermes") or env_get(ev, "openclaw")
+    keys = {t: key or custom_key(cur, name, t, url) for t in targets}
+    for t in targets:  # sistem yang baru ditambahkan memakai key sistem yang sudah ada
+        if not keys[t] and cur and not cur[t]:
+            keys[t] = next((k for k in (custom_key(cur, name, o, url) for o in SYSTEMS if o != t) if k), None)
     done = []
     with wlock:
         if "hermes" in targets:
             spec = {"api": url, "transport": CUSTOM_API[api][0]}
             if models:
                 spec["models"], spec["default_model"] = models, models[0]
-            if key:
-                set_env_line(ev, key)
+            if keys["hermes"]:
+                set_env_line(ev, keys["hermes"])
                 spec["key_env"] = ev
             if cur and cur["hermes"] and not cur["hermes"]["enabled"]:
                 spec["enabled"] = False
@@ -4006,9 +4061,9 @@ def op_conn_custom_save(req):
         elif cur and cur["hermes"]:
             hm_custom_unset(name, (hc.get("providers") or {}).get(name))
         if "openclaw" in targets:
-            if key:
-                set_env_line(ev, key, "openclaw")
-            spec = oc_custom_spec(url, api, models, bool(key), ev)
+            if keys["openclaw"]:
+                set_env_line(ev, keys["openclaw"], "openclaw")
+            spec = oc_custom_spec(url, api, models, bool(keys["openclaw"]), ev)
             if cur and cur["openclaw"] and not cur["openclaw"]["enabled"]:
                 off = custom_off()
                 off[name] = spec
@@ -4026,7 +4081,7 @@ def op_conn_custom_save(req):
                 save_custom_off(off)
             set_env_line(ev, None, "openclaw")
     mstate["dirty"] = mstate["data"] is not None
-    print("koneksi model %s -> %s (%s, %d model%s) di %s" % (name, url, api, len(models), ", dengan key" if key else "",
+    print("koneksi model %s -> %s (%s, %d model%s) di %s" % (name, url, api, len(models), ", dengan key" if any(keys.values()) else "",
                                                              ", ".join(done)), flush=True)
     return {"ok": True, "done": done}
 
@@ -4058,24 +4113,9 @@ def op_conn_custom_toggle(req):
     return {"ok": True}
 
 
-def op_conn_custom_test(req):
-    """Tes endpoint lewat GET <base>/models. Dipakai untuk koneksi tersimpan (name saja) atau
-    isian formulir (url, api, key) sebelum disimpan; key kosong = key tersimpan dipakai."""
+def custom_uji(url, api, key):
     import urllib.error
     import urllib.request
-    name, url, api, key = req.get("name"), req.get("url"), req.get("api") or "openai", req.get("key")
-    if name is not None and (not isinstance(name, str) or not CUSTOM_RE.match(name)):
-        raise Err("nama tidak sah")
-    cur = None
-    if name:
-        cur = next((c for c in custom_conns(hm_conf_full(), oc_conf()) if c["name"] == name), None)
-    if not url and cur:
-        url, api = cur["url"], cur["api"]
-    if not isinstance(url, str) or not URL_RE.match(url.strip()) or api not in CUSTOM_API:
-        raise Err("alamat harus diawali http:// atau https://")
-    if key not in (None, "") and (not isinstance(key, str) or not KEY_RE.match(key.strip())):
-        raise Err("key tidak sah")
-    key = (key or "").strip() or (env_get(env_name(name), "hermes") or env_get(env_name(name), "openclaw") if cur else None)
     hd = {"User-Agent": "server-dash", "Accept": "application/json"}
     if key and api == "anthropic":
         hd.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
@@ -4103,6 +4143,48 @@ def op_conn_custom_test(req):
         reason = getattr(e, "reason", e)
         res["error"] = "tidak tersambung: %s" % str(reason)[:160]
     res["ms"] = int((time.time() - t0) * 1000)
+    return res
+
+
+def op_conn_custom_test(req):
+    """Tes endpoint lewat GET <base>/models. Dipakai untuk koneksi tersimpan (name saja) atau
+    isian formulir (url, api, key) sebelum disimpan; key kosong = key tersimpan dipakai."""
+    name, url, api, key = req.get("name"), req.get("url"), req.get("api") or "openai", req.get("key")
+    if name is not None and (not isinstance(name, str) or not CUSTOM_RE.match(name)):
+        raise Err("nama tidak sah")
+    cur = None
+    if name:
+        cur = next((c for c in custom_conns(hm_conf_full(), oc_conf()) if c["name"] == name), None)
+    if key not in (None, "") and (not isinstance(key, str) or not KEY_RE.match(key.strip())):
+        raise Err("key tidak sah")
+    key = (key or "").strip() or None
+    if not url and cur:  # koneksi tersimpan: tiap sistem diuji dengan alamat dan key miliknya sendiri
+        uji = {}
+        for x in SYSTEMS:
+            if cur[x]:
+                uji.setdefault((cur[x]["url"], cur[x]["api"], key or custom_key(cur, name, x, cur[x]["url"])), []).append(SYSTEMS[x]["label"])
+    else:
+        if api not in CUSTOM_API:
+            raise Err("jenis tidak sah")
+        if not isinstance(url, str) or not URL_RE.match(url.strip()):
+            raise Err("alamat harus diawali http:// atau https://")
+        if not key and cur:
+            beda = None
+            for x in SYSTEMS:
+                try:
+                    key = key or custom_key(cur, name, x, url)
+                except Err as e:
+                    beda = e
+            if not key and beda:
+                raise beda
+        uji = {(url, api, key): []}
+    hasil = []
+    for (u, a, k), di in uji.items():
+        r = custom_uji(u, a, k) if URL_RE.match(u.strip()) else {"ok": False, "models": [], "ms": 0, "error": "alamat tidak sah"}
+        if not r["ok"] and len(uji) > 1:
+            r["error"] = "%s: %s" % (" & ".join(di), r.get("error"))
+        hasil.append(r)
+    res = next((r for r in hasil if not r["ok"]), hasil[0])
     if cur:
         ctest[name] = {"ok": res["ok"], "ms": res["ms"], "error": res.get("error"), "t": int(time.time())}
     return res
@@ -4111,23 +4193,21 @@ def op_conn_custom_test(req):
 # ---- MCP ----
 def hm_catalog():
     out = []
-    try:
-        names = sorted(os.listdir(HM_OPTIONAL_MCPS))
-    except OSError:
-        names = []
-    for n in names:
+    for n in lsjson("hermes", "lsdir", HM_OPTIONAL_MCPS)[:200]:
         try:
-            with open(os.path.join(HM_OPTIONAL_MCPS, n, "manifest.yaml"), encoding="utf-8") as f:
-                m = yaml.safe_load(f) or {}
-        except (OSError, yaml.YAMLError):
+            m = yaml.safe_load(read_file("hermes", os.path.join(HM_OPTIONAL_MCPS, n, "manifest.yaml"))) or {}
+        except (Err, yaml.YAMLError):
             continue
-        tr = m.get("transport") or {}
+        if not isinstance(m, dict):
+            continue
+        m = {k: v for k, v in m.items() if k not in ("name", "description") or isinstance(v, str)}
+        tr = m.get("transport") if isinstance(m.get("transport"), dict) else {}
         name = str(m.get("name") or n)
         if not MCP_NAME_RE.match(name):
             continue
         e = {"name": name, "title": name.replace("_", " ").replace("-", " ").title(),
              "desc": " ".join(str(m.get("description") or "").split())[:300],
-             "auth": str((m.get("auth") or {}).get("type") or "none"), "official": True, "source": "hermes",
+             "auth": str((m["auth"] if isinstance(m.get("auth"), dict) else {}).get("type") or "none")[:20], "official": True, "source": "hermes",
              "group": MCP_GROUP.get(name, "Lainnya")}
         if tr.get("type") in ("http", "sse") and isinstance(tr.get("url"), str) and URL_RE.match(tr["url"]):
             e["url"] = tr["url"]
@@ -4350,7 +4430,7 @@ claude_state = {"t": 0, "data": None}
 
 
 def claude_run(pw, args, timeout=25):
-    return subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, user=pw.pw_uid, group=pw.pw_gid,
+    return papan.jalankan(args, user=pw.pw_uid, group=pw.pw_gid,
                           extra_groups=[], cwd="/", timeout=timeout,
                           env={"PATH": pw.pw_dir + "/.local/bin:/usr/bin:/bin", "HOME": pw.pw_dir})
 
@@ -4554,8 +4634,7 @@ def cli_login_state(aid, a):
     if aid == "gemini":
         ok = "GEMINI_API_KEY=" in env
         return {"ok": ok, "how": "API key" if ok else ""}
-    r = subprocess.run(["runuser", "-l", a["user"], "-c", "codex login status"], capture_output=True,
-                       stdin=subprocess.DEVNULL, timeout=30)
+    r = papan.jalankan(["runuser", "-l", a["user"], "-c", "codex login status"], timeout=30)
     txt = (r.stdout + r.stderr).decode("utf-8", "replace").strip()
     return {"ok": r.returncode == 0 and "not logged" not in txt.lower(), "how": txt.splitlines()[0][:80] if txt else ""}
 
@@ -4596,15 +4675,14 @@ def cli_run(aid, prompt, timeout=CLI_TIMEOUT):
     tag = "%d-%d" % (os.getpid(), int(time.time() * 1000))
     msgfile, outfile = "~/.papan-in-%s.txt" % tag, "~/.papan-out-%s.txt" % tag
     try:
-        r = subprocess.run(["runuser", "-l", a["user"], "-c", "umask 077; cat > %s" % msgfile],
-                           input=prompt.encode("utf-8"), capture_output=True, timeout=30)
+        r = papan.jalankan(["runuser", "-l", a["user"], "-c", "umask 077; cat > %s" % msgfile],
+                           input=prompt.encode("utf-8"), timeout=30)
         if r.returncode != 0:
             raise Err("tidak bisa menulis pesan untuk %s" % a["main"])
         script = cli_shell(aid, a, cfg, msgfile, outfile) + "; rc=$?; cat %s 2>/dev/null; rm -f %s %s; exit $rc" % (
             outfile, msgfile, outfile)
         try:
-            r = subprocess.run(["runuser", "-l", a["user"], "-c", script], capture_output=True,
-                               stdin=subprocess.DEVNULL, timeout=timeout)
+            r = papan.jalankan(["runuser", "-l", a["user"], "-c", script], timeout=timeout)
             out = r.stdout.decode("utf-8", "replace")
             if r.returncode != 0 and not out.strip():
                 out = r.stderr.decode("utf-8", "replace")
@@ -4687,8 +4765,8 @@ def op_agent_cli_login(req):
         raise Err("API key tidak sah")
     key = key.strip()
     if aid == "codex":
-        r = subprocess.run(["runuser", "-l", a["user"], "-c", "codex login --with-api-key"],
-                           input=key.encode(), capture_output=True, timeout=60)
+        r = papan.jalankan(["runuser", "-l", a["user"], "-c", "codex login --with-api-key"],
+                           input=key.encode(), timeout=60)
         if r.returncode != 0:
             raise Err("login gagal: " + r.stderr.decode("utf-8", "replace")[-200:])
     else:
@@ -4902,7 +4980,7 @@ def ang_oc_rows(aid, start_date):
 
 def ang_hm_raw(cut):
     pw = pwd.getpwnam("hermes")
-    r = subprocess.run([sys.executable, "-c", HERMES_ANG_PY, str(cut)], capture_output=True,
+    r = papan.jalankan([sys.executable, "-c", HERMES_ANG_PY, str(cut)],
                        user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/",
                        env={"PATH": "/usr/bin:/bin", "HOME": pw.pw_dir}, timeout=60)
     rows = json.loads(r.stdout.decode() or "null")
@@ -4920,40 +4998,70 @@ def ang_hm_rows(raw):
     return out
 
 
+CLAUDE_ANG_PY = r'''
+import datetime, json, os, resource, stat, sys
+from zoneinfo import ZoneInfo
+resource.setrlimit(resource.RLIMIT_AS, (400 << 20, 400 << 20))
+proj, cut, tz, maks = sys.argv[1], float(sys.argv[2]), ZoneInfo(sys.argv[3]), 8 << 20
+best = {}
+def baris(f):
+    while True:
+        ln = f.readline(maks)
+        if not ln:
+            return
+        if len(ln) == maks and not ln.endswith(b"\n"):  # terlalu panjang: lewati sampai akhir baris
+            while ln and not ln.endswith(b"\n"):
+                ln = f.readline(maks)
+            continue
+        yield ln
+for root, _dirs, files in os.walk(proj):
+    for fn in files:
+        if not fn.endswith(".jsonl"):
+            continue
+        try:
+            fd = os.open(os.path.join(root, fn), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            continue
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_mtime < cut:
+                continue
+            for line in baris(f):
+                if b'"usage"' not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                    m = e["message"]
+                    u = m["usage"]
+                    ts = datetime.datetime.fromisoformat(str(e["timestamp"]).replace("Z", "+00:00")).timestamp()
+                    if ts < cut:
+                        continue
+                    t = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                                         "cache_creation_input_tokens"))
+                    mid = str(m.get("id") or e.get("uuid"))[:100]
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                if t > best.get(mid, (0,))[0]:
+                    best[mid] = (t, datetime.datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d"), str(m.get("model") or "")[:100])
+agg = {}
+for t, d, m in best.values():
+    agg[(d, m)] = agg.get((d, m), 0) + t
+print(json.dumps([[d, m, t] for (d, m), t in agg.items()]))
+'''
+
+
 def ang_claude_rows(cut):
     """Pemakaian Claude Code dari transkrip sesinya (satu baris per pesan; pesan yang sama bisa
-    tertulis beberapa kali saat streaming, jadi diambil yang terbesar per id)."""
-    best = {}
-    for root, _dirs, files in os.walk(CLAUDE_PROJ):
-        for fn in files:
-            p = os.path.join(root, fn)
-            try:
-                if not fn.endswith(".jsonl") or os.path.getmtime(p) < cut:
-                    continue
-                with open(p, "rb") as f:
-                    for line in f:
-                        if b'"usage"' not in line:
-                            continue
-                        try:
-                            e = json.loads(line)
-                            m = e["message"]
-                            u = m["usage"]
-                            ts = datetime.datetime.fromisoformat(str(e["timestamp"]).replace("Z", "+00:00")).timestamp()
-                        except (ValueError, KeyError, TypeError):
-                            continue
-                        if ts < cut or not isinstance(u, dict):
-                            continue
-                        t = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
-                                                             "cache_creation_input_tokens"))
-                        mid = str(m.get("id") or e.get("uuid"))
-                        if t > best.get(mid, (0, "", ""))[0]:
-                            best[mid] = (t, local_date(ts), str(m.get("model") or ""))
-            except OSError:
-                continue
-    agg = {}
-    for t, date, model in best.values():
-        agg[(date, model)] = agg.get((date, model), 0) + t
-    return [{"date": d, "model": m, "tokens": t, "usd": 0.0, "sub": True} for (d, m), t in agg.items()]
+    tertulis beberapa kali saat streaming, jadi diambil yang terbesar per id). Dibaca sebagai user
+    pemiliknya, hanya berkas biasa, dengan batas memori dan waktu."""
+    pw = pwd.getpwnam(CLAUDE_USER)
+    r = papan.jalankan([sys.executable, "-I", "-c", CLAUDE_ANG_PY, CLAUDE_PROJ, str(cut), TZ], timeout=120,
+                       user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd="/",
+                       env={"PATH": "/usr/bin:/bin", "HOME": pw.pw_dir})
+    if r.returncode != 0:
+        raise Err("pemakaian Claude tidak terbaca")
+    return [{"date": str(d), "model": str(m), "tokens": int(t), "usd": 0.0, "sub": True}
+            for d, m, t in json.loads(r.stdout.decode())]
 
 
 # ----- model cadangan
@@ -5283,8 +5391,7 @@ def claude_usage(user):
     c = _cu_cache.get(user)
     if c and time.time() - c[0] < 600:
         return c[1]
-    r = subprocess.run(["runuser", "-l", user, "-c", script], capture_output=True, timeout=90,
-                       stdin=subprocess.DEVNULL)
+    r = papan.jalankan(["runuser", "-l", user, "-c", script], timeout=90)
     ws = []
     for line in r.stdout.decode("utf-8", "replace").splitlines():
         m = CLAUDE_USAGE_RE.match(line.strip())
@@ -5886,11 +5993,12 @@ lg_lock = threading.Lock()
 def user_sh(user, script, timeout=60, **kw):
     """Jalankan skrip bash tetap sebagai user itu, tanpa membaca profil shell-nya."""
     home = pwd.getpwnam(user).pw_dir
+    args = ["runuser", "-u", user, "--", "env", "-i", "HOME=" + home, "LANG=C.UTF-8",
+            "PATH=%s/.local/bin:/usr/local/bin:/usr/bin:/bin" % home, "bash", "-c", script]
+    if "stdout" not in kw:
+        return papan.jalankan(args, timeout=timeout, cwd="/", **kw)
     kw.setdefault("stdin", subprocess.DEVNULL)
-    kw.setdefault("stdout", subprocess.PIPE)
-    return subprocess.run(["runuser", "-u", user, "--", "env", "-i", "HOME=" + home, "LANG=C.UTF-8",
-                           "PATH=%s/.local/bin:/usr/local/bin:/usr/bin:/bin" % home, "bash", "-c", script],
-                          stderr=subprocess.PIPE, timeout=timeout, cwd="/", **kw)
+    return subprocess.run(args, stderr=subprocess.PIPE, timeout=timeout, cwd="/", **kw)
 
 
 def gog_users():

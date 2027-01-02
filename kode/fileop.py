@@ -57,7 +57,7 @@ def main():
     path = check(path)
     if op == "read":
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # FIFO: jangan menunggu
         except FileNotFoundError:
             sys.exit(3)
         with os.fdopen(fd, "rb") as f:

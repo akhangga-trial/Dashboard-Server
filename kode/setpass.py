@@ -29,7 +29,7 @@ def main():
     os.chown(tmp, 0, grp.getgrnam("srvdash").gr_gid)
     os.chmod(tmp, 0o640)
     os.replace(tmp, PATH)
-    print("Password tersimpan. Langsung berlaku, tidak perlu restart.")
+    print("Password tersimpan. Langsung berlaku; semua sesi dashboard yang sedang masuk berakhir.")
 
 
 if __name__ == "__main__":
