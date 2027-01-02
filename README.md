@@ -50,8 +50,8 @@ Login kedua ini memakai akun, password, dan kode autentikator yang terpisah dari
 
 **Unit OpenClaw** (opsional): OpenClaw tambahan di user Linux sendiri, misalnya satu unit per lembaga.
 Agent unit tampil di Agent, Sesi, Tugas terjadwal, Log, Anggaran, dan Organisasi dengan label unitnya, dan bisa
-dipakai sebagai ruang kerja Papan Tugas. Model, MCP, skill, dan membuat atau mengarsipkan agent unit diatur oleh
-skrip unit, tidak dari dashboard. **Modul** (opsional): tambahan tampilan dan operasi dari repo lain, dipasang
+dipakai sebagai ruang kerja Papan Tugas. MCP bisa dipasang per agent dari menu Koneksi. Skill dan membuat atau
+mengarsipkan agent unit diatur oleh skrip unit, tidak dari dashboard. **Modul** (opsional): tambahan tampilan dan operasi dari repo lain, dipasang
 pemilik sebagai root. Lihat INSTALL.md bagian 9c.
 
 **Gateway tersambung** (opsional): Hermes atau OpenClaw yang sudah terpasang di user lain atau di server lain

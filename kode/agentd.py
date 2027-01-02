@@ -8,6 +8,7 @@ Sebelum menimpa berkas, versi lamanya disimpan di /var/lib/server-dash/versions.
 """
 import hashlib
 import heapq
+import functools
 import json
 import os
 import pwd
@@ -67,7 +68,7 @@ SYSTEMS = {
 #   [{"key": "yhc", "label": "YHC", "user": "yhc", "unit": "openclaw-gateway.service"}]
 # Di dashboard, agent unit tetap bersistem "openclaw" dengan id "<key>~<id asli>", sesi
 # "<key>~agent:..." dan tugas terjadwal "<key>~<id>". OpenClaw pusat (user openclaw) tanpa awalan.
-# Pengaturan unit lewat skrip unit (MCP, skill, membuat/mengarsipkan agent); model boleh dari dashboard.
+# Pengaturan unit lewat skrip unit (skill, membuat/mengarsipkan agent); model dan MCP boleh dari dashboard.
 UNITS_FILE = os.environ.get("SD_UNITS", "/var/lib/server-dash/units.json")
 UNIT_KEY_RE = re.compile(r"^[a-z][a-z0-9]{0,15}$")
 UNIT_SEP = "~"
@@ -3377,7 +3378,9 @@ import select  # noqa: E402
 import signal  # noqa: E402
 import struct  # noqa: E402
 import termios  # noqa: E402
+import urllib.error  # noqa: E402
 import urllib.parse  # noqa: E402
+import urllib.request  # noqa: E402
 
 LOGIN_TTL = 600
 LOGIN_OUT_MAX = 40000
@@ -3679,14 +3682,27 @@ def login_reader(s):
             os.close(fd)
         except OSError:
             pass
+        if s["relay"] and s["rc"] == 0 and not s["batal"]:
+            # Perintahnya sudah selesai, tetapi gateway masih menunggu alamat hasil persetujuan (op_login_callback).
+            s["out"] += ("\n[Setelah menyetujui di browser, salin alamat lengkap http://127.0.0.1:… dari bilah browser dan "
+                         "tempel di kolom Alamat dari browser.]\n")
+            s["rc"], s["tunggu"] = None, True
+            while s["tunggu"] and not s["batal"] and time.time() - s["started"] < LOGIN_TTL:
+                time.sleep(0.5)
+            if s["rc"] is None:
+                s["rc"] = 1
+                s["out"] += "\n[Login %s.]\n" % ("dibatalkan" if s["batal"] else "habis waktunya (10 menit)")
+            s["tunggu"] = False
         s["done"] = True
         invalidate(["conn"])
         print("login %s selesai (kode %s)" % (s["label"], s["rc"]), flush=True)
 
 
-def login_start(user, script, label):
+def login_start(user, script, label, relay=None):
     """Jalankan perintah login tetap sebagai `user` di pty. `script` hanya berisi teks tetap
-    dan nilai yang sudah lolos regex; jawaban pemilik dikirim lewat login_input."""
+    dan nilai yang sudah lolos regex; jawaban pemilik dikirim lewat login_input.
+    relay: fungsi tanpa argumen -> bool, untuk perintah yang selesai sebelum pemilik menyetujui di browser
+    (login MCP OpenClaw lewat gateway). Dipanggil setelah alamatnya diteruskan untuk memastikan login tersimpan."""
     with login_lock:
         cur = login["s"]
         if cur and not cur["done"]:
@@ -3705,7 +3721,8 @@ def login_start(user, script, label):
         except OSError:
             pass
         s = {"id": str(int(time.time() * 1000)), "label": label, "pid": pid, "fd": fd, "out": "", "done": False,
-             "rc": None, "started": time.time(), "secret": False, "user": pw.pw_name}
+             "rc": None, "started": time.time(), "secret": False, "user": pw.pw_name,
+             "relay": relay, "tunggu": False, "batal": False}
         login["s"] = s
     threading.Thread(target=login_reader, args=(s,), daemon=True).start()
     print("login dimulai: %s" % label, flush=True)
@@ -3730,6 +3747,8 @@ def op_login_input(req):
         raise Err("login sudah selesai")
     if not isinstance(text, str) or len(text) > 4096 or any(c in text for c in "\r\n\x03\x04"):
         raise Err("isian tidak sah")
+    if s["tunggu"]:
+        raise Err("tempel alamatnya di kolom Alamat dari browser")
     os.write(s["fd"], text.encode("utf-8") + b"\r")
     # Isian tidak dicatat. Yang tampil di layar hanya yang ditampilkan perintahnya sendiri
     # (prompt key menutupinya dengan bintang).
@@ -3748,7 +3767,6 @@ def op_login_callback(req):
     u = urllib.parse.urlsplit(url.strip())
     if u.scheme != "http" or u.hostname not in ("localhost", "127.0.0.1", "::1") or not u.port:
         raise Err("tempel alamat lengkap yang diawali http://localhost:… atau http://127.0.0.1:…")
-    import urllib.request
     target = urllib.parse.urlunsplit(("http", "127.0.0.1:%d" % u.port, u.path or "/", u.query, ""))
     try:
         with urllib.request.urlopen(target, timeout=20) as r:
@@ -3758,12 +3776,25 @@ def op_login_callback(req):
     except Exception:
         raise Err("perintah login tidak sedang menunggu di alamat itu (mungkin sudah habis waktunya)")
     s["out"] += "\n[Alamat dari browser diteruskan ke perintah login (jawaban %s).]\n" % code
+    if s["tunggu"]:
+        for _ in range(3):   # penukaran kode bisa selesai sesaat setelah halaman dijawab
+            tersimpan = code < 400 and s["relay"]()
+            if tersimpan or code >= 400:
+                break
+            time.sleep(2)
+        if not tersimpan:
+            raise Err("login belum tersimpan (jawaban %s); alamatnya mungkin salah atau kedaluwarsa. Batalkan lalu login lagi" % code)
+        s["out"] += "\n[Login tersimpan.]\n"
+        s["rc"], s["tunggu"] = 0, False
     return {"login": login_public(s)}
 
 
 def op_login_cancel(req):
     s = cur_login(req)
-    if not s["done"]:
+    if s["tunggu"] or s["done"]:
+        s["batal"] = True
+    else:
+        s["batal"] = True
         try:
             os.killpg(os.getpgid(s["pid"]), signal.SIGTERM)
         except OSError:
@@ -3876,7 +3907,8 @@ def build_conn():
         nvstate["dirty"] = True
     if bool(tiles["openrouter"]["hermes"]) != bool(orstate["data"]):
         orstate["dirty"] = True
-    mcp = build_mcp(hc, oc)
+    mcp = build_mcp()
+    errors += mcp.pop("errors")
     return {"providers": provs, "custom": custom, "oc_agents": [{"id": a["id"], "name": a["name"], "main": a["main"]} for a in oc_agents],
             "mcp": mcp, "errors": errors}
 
@@ -3967,11 +3999,15 @@ def env_name(name):
 OC_ENV = OC_HOME + "/.env"
 
 
-def set_env_line(key, value, user="hermes"):
+def set_env_line(key, value, user="hermes", unit=""):
     """Tulis/ganti satu baris KEY=value di ~/.hermes/.env (atau ~/.openclaw/.env untuk user
-    openclaw). value None = hapus barisnya. Berkas dijaga 600 (hanya pemiliknya)."""
+    openclaw; `unit` = OpenClaw unit). value None = hapus barisnya. Berkas dijaga 600 (hanya pemiliknya)."""
     path = HM_HOME + "/.env" if user == "hermes" else OC_ENV
     run = hm_cli if user == "hermes" else oc_cli
+    if unit:
+        inst = oc_inst(unit)
+        user, path = inst["user"], inst["home"] + "/.env"
+        run = functools.partial(oc_cli, unit=unit)
     r = run("umask 077; touch %s; chmod 600 %s" % (path, path), timeout=20)
     if r.returncode != 0:
         raise Err("berkas .env tidak bisa disiapkan")
@@ -4357,18 +4393,65 @@ def mcp_catalog():
     return out
 
 
-def build_mcp(hc, oc):
-    servers = {}
-    for name, v in (hc.get("mcp_servers") or {}).items():
-        if isinstance(v, dict) and isinstance(name, str):
-            s = servers.setdefault(name, {"name": name, "hermes": None, "openclaw": None})
-            s["hermes"] = {"url": str(v.get("url") or "")[:200], "command": str(v.get("command") or "")[:80],
-                           "auth": str(v.get("auth") or ""), "enabled": v.get("enabled", True) is not False}
-    for name, v in ((oc.get("mcp") or {}).get("servers") or {}).items():
-        if isinstance(v, dict) and isinstance(name, str):
-            s = servers.setdefault(name, {"name": name, "hermes": None, "openclaw": None})
-            s["openclaw"] = {"url": str(v.get("url") or "")[:200], "command": str(v.get("command") or "")[:80],
-                             "auth": str(v.get("auth") or ""), "enabled": v.get("enabled", True) is not False}
+def mcp_targets():
+    """Agent utama yang bisa diberi MCP. id: hermes, openclaw (pusat), atau openclaw~<unit>."""
+    nama = {}
+    for c in (papan.CFG.get("ruang") or {}).values():
+        if c.get("system") == "hermes":
+            nama.setdefault("hermes", c.get("main"))
+        elif c.get("system") == "openclaw":
+            uk = oc_split(c.get("agent") or "")[0]
+            if uk is not None:
+                nama.setdefault("openclaw" + (UNIT_SEP + uk if uk else ""), c.get("main"))
+    out = [{"id": "hermes", "system": "hermes", "name": nama.get("hermes") or "Hermes", "label": "Hermes"}]
+    for i in oc_insts():
+        tid = "openclaw" + (UNIT_SEP + i["key"] if i["key"] else "")
+        out.append({"id": tid, "system": "openclaw", "name": nama.get(tid) or ("OpenClaw " + i["label"]),
+                    "label": "OpenClaw " + i["label"]})
+    return out
+
+
+def mcp_target(tid):
+    """Id tujuan dari permintaan -> (sistem, kunci unit). Hanya tujuan yang terdaftar."""
+    if not isinstance(tid, str) or tid not in [t["id"] for t in mcp_targets()]:
+        raise Err("agent tujuan tidak dikenal")
+    system, _, uk = tid.partition(UNIT_SEP)
+    return system, uk
+
+
+def mcp_conf(tid):
+    """Server MCP yang tersimpan di satu tujuan."""
+    system, uk = mcp_target(tid)
+    if system == "hermes":
+        d = hm_conf_full().get("mcp_servers")
+    elif not uk:
+        d = (oc_conf().get("mcp") or {}).get("servers")
+    else:
+        inst = oc_inst(uk)
+        try:
+            c = json.loads(read_file(inst["user"], inst["home"] + "/openclaw.json") or "{}")
+        except (ValueError, Err):
+            raise Err("pengaturan OpenClaw %s tidak terbaca" % inst["label"])
+        d = (c.get("mcp") or {}).get("servers")
+    return d if isinstance(d, dict) else {}
+
+
+def build_mcp():
+    targets, servers, errors = mcp_targets(), {}, []
+    for t in targets:
+        try:
+            conf = mcp_conf(t["id"])
+        except Exception as e:
+            print("MCP %s: %r" % (t["id"], e), flush=True)
+            errors.append("Daftar MCP %s tidak terbaca." % t["name"])
+            t["galat"] = True
+            continue
+        for name, v in conf.items():
+            if isinstance(v, dict) and isinstance(name, str):
+                servers.setdefault(name, {"name": name, "di": {}})["di"][t["id"]] = {
+                    "url": str(v.get("url") or "")[:200], "command": str(v.get("command") or "")[:80],
+                    "auth": str(v.get("auth") or ("header" if v.get("headers") else "")),
+                    "enabled": v.get("enabled", True) is not False}
     cat = mcp_catalog()
     byname = {c["name"]: c for c in cat}
     for s in servers.values():
@@ -4376,8 +4459,9 @@ def build_mcp(hc, oc):
         s["title"] = c["title"] if c else s["name"]
         s["desc"] = c["desc"] if c else ""
         s["official"] = bool(c)
-    return {"servers": sorted(servers.values(), key=lambda s: s["name"]),
-            "catalog": [c for c in cat if c["name"] not in servers]}
+        s["hm_only"] = bool(c and c.get("hm_only"))
+    return {"targets": targets, "servers": sorted(servers.values(), key=lambda s: s["name"]),
+            "catalog": [c for c in cat if c["name"] not in servers], "errors": errors}
 
 
 def mcp_spec(req):
@@ -4409,9 +4493,12 @@ def mcp_spec(req):
 def op_mcp_add(req):
     name, spec, env_key = mcp_spec(req)
     targets = req.get("targets")
-    if not isinstance(targets, list) or not targets or any(t not in SYSTEMS for t in targets):
-        raise Err("pilih Hermes, OpenClaw, atau keduanya")
-    if spec.get("hm_only") and "openclaw" in targets:
+    if not isinstance(targets, list) or not targets or len(targets) > 20:
+        raise Err("pilih minimal satu agent")
+    nama = {t["id"]: t["name"] for t in mcp_targets()}
+    tuju = [(t,) + mcp_target(t) for t in dict.fromkeys(x if isinstance(x, str) else "" for x in targets)]
+    hm_only = spec.get("hm_only") or any(x.get("hm_only") and x["url"] == spec.get("url") for x in MCP_EXTRA if x.get("url"))
+    if hm_only and any(system != "hermes" for _, system, _ in tuju):
         raise Err("server ini hanya tersedia untuk Hermes")
     secret = req.get("secret")
     if (env_key or spec.get("auth") == "header") and (not isinstance(secret, str) or not KEY_RE.match(secret.strip())):
@@ -4419,7 +4506,7 @@ def op_mcp_add(req):
     secret = secret.strip() if isinstance(secret, str) else None
     done = []
     with wlock:
-        if "hermes" in targets:
+        if "hermes" in nama and "hermes" in targets:
             cfg = {"enabled": True}
             if spec.get("url"):
                 cfg["url"] = spec["url"]
@@ -4437,8 +4524,10 @@ def op_mcp_add(req):
             r = hm_cli(HM_ENV + "hermes config set mcp_servers.%s %s" % (name, shlex.quote(json.dumps(cfg))),
                        timeout=60)
             hm_ok(r, "tambah MCP Hermes")
-            done.append("Hermes")
-        if "openclaw" in targets:
+            done.append(nama["hermes"])
+        for tid, system, uk in tuju:
+            if system != "openclaw":
+                continue
             cfg = {}
             if spec.get("url"):
                 cfg = {"url": spec["url"], "transport": "streamable-http"}
@@ -4446,54 +4535,75 @@ def op_mcp_add(req):
                     cfg["auth"] = "oauth"
                 elif spec.get("auth") == "header":
                     ev = env_name("mcp-" + name)
-                    set_env_line(ev, secret, "openclaw")
+                    set_env_line(ev, secret, "openclaw", uk)
                     cfg["headers"] = {"Authorization": "Bearer ${%s}" % ev}
             else:
                 cfg = {"command": spec["command"], "args": spec["args"]}
                 if env_key:
-                    set_env_line(env_key, secret, "openclaw")
+                    set_env_line(env_key, secret, "openclaw", uk)
                     cfg["env"] = {env_key: "${%s}" % env_key}
-            r = oc_cli("openclaw mcp set %s %s" % (name, shlex.quote(json.dumps(cfg))), timeout=120)
+            r = oc_cli("openclaw mcp set %s %s" % (name, shlex.quote(json.dumps(cfg))), timeout=120, unit=uk)
             if r.returncode != 0:
                 print("galat MCP OpenClaw:", (r.stdout + r.stderr).decode("utf-8", "replace")[-300:], flush=True)
-                raise Err("MCP gagal ditambahkan ke OpenClaw" + (" (Hermes sudah)" if done else ""))
-            done.append("OpenClaw")
+                raise Err("MCP gagal ditambahkan ke %s" % nama[tid] + (" (%s sudah)" % ", ".join(done) if done else ""))
+            done.append(nama[tid])
     print("MCP %s ditambahkan ke %s" % (name, ", ".join(done)), flush=True)
     return {"ok": True, "oauth": spec.get("auth") == "oauth", "done": done}
 
 
 def mcp_existing(req):
-    name, system = req.get("name"), req.get("system")
-    if not isinstance(name, str) or not MCP_NAME_RE.match(name) or system not in SYSTEMS:
+    """(nama MCP, sistem, kunci unit, nama agent) untuk MCP yang memang terpasang di tujuan itu."""
+    name, tid = req.get("name"), req.get("system")
+    if not isinstance(name, str) or not MCP_NAME_RE.match(name):
         raise Err("permintaan tidak sah")
-    if system == "hermes":
-        if name not in (hm_conf_full().get("mcp_servers") or {}):
-            raise Err("MCP itu tidak ada di Hermes")
-    elif name not in ((oc_conf().get("mcp") or {}).get("servers") or {}):
-        raise Err("MCP itu tidak ada di OpenClaw")
-    return name, system
+    system, uk = mcp_target(tid)
+    agent = next(t["name"] for t in mcp_targets() if t["id"] == tid)
+    if name not in mcp_conf(tid):
+        raise Err("MCP itu tidak ada di %s" % agent)
+    return name, system, uk, agent
 
 
 def op_mcp_login(req):
-    name, system = mcp_existing(req)
+    name, system, uk, agent = mcp_existing(req)
+    label = "Login MCP %s untuk %s" % (name, agent)
     if system == "hermes":
-        return {"login": login_start("hermes", "hermes mcp login %s" % name, "Login MCP %s untuk Hermes" % name)}
-    return {"login": login_start("openclaw", "openclaw mcp login %s" % name, "Login MCP %s untuk OpenClaw" % name)}
+        return {"login": login_start("hermes", "hermes mcp login %s" % name, label)}
+    return {"login": login_start(oc_inst(uk)["user"], "openclaw mcp login %s" % name, label,
+                                 relay=lambda: oc_mcp_auth(name, uk) == "authorized")}
+
+
+def oc_mcp_auth(name, uk):
+    """Status login satu MCP OpenClaw ("" bila tanpa OAuth, None bila tidak terbaca). Jalan juga saat gateway hidup."""
+    r = oc_cli("openclaw mcp status --json 2>/dev/null", timeout=120, unit=uk)
+    try:
+        rows = first_json(r.stdout)["servers"]
+        x = next(x for x in rows if x["name"] == name)
+        a = x.get("authStatus") or {}
+        return ("authorized" if a.get("hasTokens") else str(a.get("state") or "unauthenticated")) if x.get("auth") == "oauth" else ""
+    except (ValueError, KeyError, TypeError, StopIteration, AttributeError, Err):
+        return None
 
 
 def op_mcp_test(req):
-    name, system = mcp_existing(req)
+    name, system, uk, agent = mcp_existing(req)
     if system == "hermes":
         r = hm_cli("hermes mcp test %s" % name, timeout=120)
     else:
-        r = oc_cli("openclaw mcp probe %s" % name, timeout=120)
+        r = oc_cli("openclaw mcp probe %s" % name, timeout=120, unit=uk)
     out = clean_out((r.stdout + r.stderr).decode("utf-8", "replace"))
+    if system == "openclaw" and r.returncode != 0 and "offline" in out:
+        # OpenClaw menolak menguji sambungan selama gateway-nya hidup; yang bisa dibaca hanya status login.
+        a = oc_mcp_auth(name, uk)
+        teks = {"authorized": "Login tersimpan.", "": "Terpasang, tanpa login OAuth.",
+                None: "Status tidak terbaca."}.get(a, "Terpasang, tetapi belum login. Klik Login.")
+        return {"ok": a in ("authorized", ""), "out": teks + "\nSambungannya tidak bisa diuji selama gateway %s berjalan; "
+                "coba minta %s memakainya." % (agent, agent)}
     out = "\n".join(x for x in out.splitlines() if "DEP_" not in x and "trace-deprecation" not in x)
     return {"ok": r.returncode == 0, "out": out[-6000:]}
 
 
 def op_mcp_toggle(req):
-    name, system = mcp_existing(req)
+    name, system, uk, agent = mcp_existing(req)
     en = req.get("enabled")
     if not isinstance(en, bool):
         raise Err("permintaan tidak sah")
@@ -4502,19 +4612,19 @@ def op_mcp_toggle(req):
             r = hm_cli(HM_ENV + "hermes config set mcp_servers.%s.enabled %s" % (name, "true" if en else "false"), timeout=60)
             hm_ok(r, "nyala/mati MCP")
         else:
-            r = oc_cli("openclaw mcp configure %s --%s" % (name, "enable" if en else "disable"), timeout=120)
+            r = oc_cli("openclaw mcp configure %s --%s" % (name, "enable" if en else "disable"), timeout=120, unit=uk)
             if r.returncode != 0:
-                cur = ((oc_conf().get("mcp") or {}).get("servers") or {}).get(name) or {}
+                cur = mcp_conf(req["system"]).get(name) or {}
                 cur = dict(cur, enabled=en)
-                r = oc_cli("openclaw mcp set %s %s" % (name, shlex.quote(json.dumps(cur))), timeout=120)
+                r = oc_cli("openclaw mcp set %s %s" % (name, shlex.quote(json.dumps(cur))), timeout=120, unit=uk)
                 if r.returncode != 0:
-                    raise Err("MCP OpenClaw gagal diubah")
-    print("MCP %s/%s %s" % (system, name, "nyala" if en else "mati"), flush=True)
+                    raise Err("MCP di %s gagal diubah" % agent)
+    print("MCP %s/%s %s" % (agent, name, "nyala" if en else "mati"), flush=True)
     return {"ok": True}
 
 
 def op_mcp_remove(req):
-    name, system = mcp_existing(req)
+    name, system, uk, agent = mcp_existing(req)
     with wlock:
         if system == "hermes":
             r = hm_cli("hermes mcp remove %s" % name, timeout=60)
@@ -4522,10 +4632,10 @@ def op_mcp_remove(req):
                 r = hm_cli(HM_ENV + "hermes config unset mcp_servers.%s" % name, timeout=60)
             hm_ok(r, "hapus MCP")
         else:
-            r = oc_cli("openclaw mcp unset %s" % name, timeout=120)
+            r = oc_cli("openclaw mcp unset %s" % name, timeout=120, unit=uk)
             if r.returncode != 0:
-                raise Err("MCP OpenClaw gagal dihapus")
-    print("MCP %s/%s dihapus" % (system, name), flush=True)
+                raise Err("MCP di %s gagal dihapus" % agent)
+    print("MCP %s/%s dihapus" % (agent, name), flush=True)
     return {"ok": True}
 
 
