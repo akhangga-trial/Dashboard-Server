@@ -7,6 +7,7 @@ Semua baca/tulis berkas agent dilakukan sebagai user pemilik agent lewat fileop.
 Sebelum menimpa berkas, versi lamanya disimpan di /var/lib/server-dash/versions.
 """
 import hashlib
+import heapq
 import json
 import os
 import pwd
@@ -14,6 +15,7 @@ import re
 import shlex
 import shutil
 import socketserver
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2171,13 +2173,13 @@ def op_stop_all(req):
             failed += 1
         for s in ss:
             key = str(s.get("key", ""))
-            if not s.get("hasActiveRun") or not re.match(r"^agent:[a-z0-9_:.-]{1,200}$", key):
+            if not s.get("hasActiveRun"):
                 continue
             if STOP_ONLY and not oc_join(uk, key).startswith(STOP_ONLY):
                 continue  # hanya dipakai salinan percobaan
-            params = json.dumps({"key": key, "clearQueued": True})
+            params = shlex.quote(json.dumps({"key": key, "clearQueued": True}))  # kunci sesi bisa berisi karakter apa pun
             try:
-                r = oc_cli("openclaw gateway call sessions.abort --json --timeout 20000 --params '%s'" % params,
+                r = oc_cli("openclaw gateway call sessions.abort --json --timeout 20000 --params " + params,
                            timeout=60, unit=uk)
                 d = first_json(r.stdout)
                 if d.get("ok"):
@@ -2331,7 +2333,10 @@ def oc_pusat_agents():
 
 
 def owner_chat():
-    """Id Telegram pemilik: satu-satunya id di allowFrom OpenClaw (bukan rahasia)."""
+    """Id Telegram pemilik (bukan rahasia): dari pengaturan root (SD_TG_CHAT). Hanya bila itu kosong, dari
+    allowFrom OpenClaw, yang bisa diubah agent-nya."""
+    if re.match(r"^[0-9]{3,20}$", papan.TG_CHAT):
+        return papan.TG_CHAT
     try:
         lst = ((oc_conf().get("channels") or {}).get("telegram") or {}).get("allowFrom") or []
     except Err:
@@ -2572,7 +2577,7 @@ def build_cron():
             errors.append("Tugas terjadwal %s tidak terbaca%s." % (label, ": " + str(e) if isinstance(e, Err) else ""))
     agents = [{"system": a["system"], "id": a["id"], "name": a["name"], "unit_label": a.get("unit_label") or ""}
               for a in get_agents() if a["system"] == "openclaw" or a["id"] == "default"]
-    return {"jobs": jobs, "errors": errors, "agents": agents, "telegram": bool(owner_chat()), "tz": TZ}
+    return {"jobs": jobs, "errors": errors, "agents": agents, "telegram": owner_chat() or "", "tz": TZ}
 
 
 def find_job(system, jid):
@@ -2986,10 +2991,9 @@ def tool_installed(t):
 
 def tool_version(t):
     if "ver_file" in t:
-        try:
-            with open(t["ver_file"], encoding="utf-8") as f:
-                return str(json.load(f).get("displayVersion") or "")[:40]
-        except (OSError, ValueError, AttributeError):
+        try:  # berkas milik user agent: dibaca sebagai user itu, dengan batas ukuran dan waktu
+            return str(json.loads(read_file(t["ver_user"], t["ver_file"])).get("displayVersion") or "")[:40]
+        except (Err, OSError, KeyError, ValueError, AttributeError, subprocess.TimeoutExpired):
             return ""
     return first_line(t["ver"], user=t.get("ver_user", "nobody"))
 
@@ -3135,9 +3139,24 @@ DASH_REPO_FILE = os.environ.get("SD_REPO_FILE", "/etc/server-dash/repo")
 dverstate = new_state()
 
 
+def milik_root(path):
+    """True bila path dan semua folder di atasnya milik root dan tidak bisa ditulis user lain."""
+    p = os.path.realpath(path)
+    while True:
+        try:
+            st = os.stat(p)
+        except OSError:
+            return False
+        if st.st_uid != 0 or st.st_mode & 0o022:
+            return False
+        if p == "/":
+            return True
+        p = os.path.dirname(p)
+
+
 def git_ro(repo, *args, timeout=20):
     env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "GIT_TERMINAL_PROMPT": "0", "LANG": "C.UTF-8"}
-    r = subprocess.run(["git", "-c", "safe.directory=" + repo, "-C", repo] + list(args), capture_output=True,
+    r = subprocess.run(["git", "-C", repo] + list(args), capture_output=True,
                        timeout=timeout, env=env, stdin=subprocess.DEVNULL)
     if r.returncode != 0:
         raise Err("git: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
@@ -3151,6 +3170,10 @@ def dash_repo():
     except OSError:
         return None
     if not repo.startswith("/") or not os.path.isdir(os.path.join(repo, ".git")):
+        return None
+    if not (milik_root(os.path.join(repo, ".git")) and milik_root(os.path.join(repo, ".git/config"))):
+        # git menjalankan perintah dari .git/config; sebagai root hanya untuk repo yang tidak bisa diubah user lain
+        print("dashboard: repo %s bukan milik root sepenuhnya, pembaruan lewat dashboard dimatikan" % repo, flush=True)
         return None
     return repo
 
@@ -4986,7 +5009,20 @@ def ang_hm_raw(cut):
     rows = json.loads(r.stdout.decode() or "null")
     if not isinstance(rows, list):
         raise Err("pemakaian Hermes tidak terbaca")
-    return rows
+    # Isi basis data ditulis agent: satu baris rusak tidak boleh menghentikan pemeriksaan kuota semua agent.
+    out = []
+    for r in rows:
+        try:
+            r = list(r)
+            r[8], r[9], r[10] = int(r[8] or 0), float(r[9] or 0), float(r[10])
+            local_date(r[10])
+            if len(r) == 11 and r[8] >= 0 and 0 <= r[9] < 1e9:
+                out.append(r)
+        except (TypeError, ValueError, IndexError, OverflowError, OSError):
+            continue
+    if len(out) != len(rows):
+        print("anggaran: %d baris pemakaian Hermes tidak sah, dilewati" % (len(rows) - len(out)), flush=True)
+    return out
 
 
 def ang_hm_rows(raw):
@@ -5583,14 +5619,20 @@ def op_ang_settings(req):
 
 def ang_loop():
     time.sleep(120)
+    gagal = 0
     while True:
         try:
             d = swr(angstate, build_anggaran, 60, force=True)
             print("anggaran: diperiksa, %d agent, %d terbatas, %d ditahan%s" % (
                 len(d["rows"]), sum(1 for r in d["rows"] if r.get("cap")), sum(1 for r in d["rows"] if r["held"]),
                 ", tidak terbaca: " + ", ".join(d["unread"]) if d["unread"] else ""), flush=True)
+            gagal = 0
         except Exception as e:
             print("anggaran: pemeriksaan gagal: %r" % e, flush=True)
+            gagal += 1
+            if gagal == 3:
+                papan.notify("kuota", "🔴 Pemeriksaan kuota agent gagal 3 kali berturut-turut, jadi batas kuota sedang tidak "
+                                      "ditegakkan. Lihat Log dashboard.")
         time.sleep(ANG_LOOP)
 
 
@@ -5877,9 +5919,13 @@ READ_OPS = {"agents", "agent", "file_get", "version_get", "chat", "chat_status",
 # (bisa memuat password atau isi pesan); hanya nama perintah dan sasaran dari daftar kunci di bawah.
 JEJAK = os.environ.get("SD_JEJAK", "/var/lib/server-dash/jejak.jsonl")
 JEJAK_MAX = 5 * 1024 * 1024
+# Kabar tiket (ditulis atas perintah agent) punya berkas sendiri, supaya tidak mendesak catatan pemilik dan login.
+JEJAK_AGENT = os.environ.get("SD_JEJAK_AGENT", os.path.join(os.path.dirname(JEJAK), "jejak-agent.jsonl"))
 JEJAK_KEEP = 4                      # berkas lama: jejak.jsonl.1 .. .4
-JEJAK_KEYS = ("system", "id", "name", "n", "user", "provider", "key", "pos", "period", "decision", "action",
+JEJAK_KEYS = ("system", "id", "name", "n", "user", "provider", "pos", "period", "decision", "action",
               "role", "m", "f", "unit", "saluran", "jam")
+# "key" berarti nama arsip atau kode gateway hanya di perintah ini; di perintah lain isinya API key.
+JEJAK_KEY_OPS = {"sub_restore", "team_restore", "gw_save", "gw_remove", "gw_test"}
 JEJAK_SKIP = {"kabar_baca", "login_input", "login_poll"}
 JEJAK_TXT = {
     "file_put": "mengubah berkas agent", "card_put": "mengubah kartu agent", "chat_send": "mengirim chat ke agent",
@@ -5910,21 +5956,55 @@ jejak_lock = threading.Lock()
 def jejak(who, act, obj="", res="ok", via="dashboard"):
     line = json.dumps({"t": round(time.time(), 1), "siapa": str(who)[:60], "aksi": str(act)[:300], "obj": str(obj)[:160],
                        "hasil": str(res)[:200], "via": via}, ensure_ascii=False)
+    dst = JEJAK_AGENT if via == "papan" else JEJAK
     try:
         with jejak_lock:
             try:
-                if os.path.getsize(JEJAK) > JEJAK_MAX:
+                if os.path.getsize(dst) > JEJAK_MAX:
                     for i in range(JEJAK_KEEP, 0, -1):
-                        src = JEJAK if i == 1 else "%s.%d" % (JEJAK, i - 1)
+                        src = dst if i == 1 else "%s.%d" % (dst, i - 1)
                         if os.path.exists(src):
-                            os.replace(src, "%s.%d" % (JEJAK, i))
+                            os.replace(src, "%s.%d" % (dst, i))
             except FileNotFoundError:
                 pass
-            fd = os.open(JEJAK, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
     except OSError as e:
         print("jejak: gagal ditulis: %r" % (e,), flush=True)
+
+
+def jejak_bersih():
+    """Versi sebelum 2027-01-02 ikut mencatat API key dari formulir koneksi dan agent CLI; hapus dari berkas lama."""
+    aksi = {JEJAK_TXT.get(o, o) for o in ("conn_custom", "conn_custom_save", "conn_custom_test", "agent_cli_login")}
+    n = 0
+    with jejak_lock:
+        for p in [JEJAK] + ["%s.%d" % (JEJAK, i) for i in range(1, JEJAK_KEEP + 1)]:
+            try:
+                with open(p, encoding="utf-8") as f:
+                    lines = f.readlines()
+            except OSError:
+                continue
+            ganti = 0
+            for i, ln in enumerate(lines):
+                try:
+                    d = json.loads(ln)
+                    if d.get("aksi") not in aksi:
+                        continue
+                    obj = " · ".join("(disamarkan)" if re.match(r"^[!-~]{16,}$", x) else x for x in str(d["obj"]).split(" · "))
+                except (ValueError, KeyError, AttributeError):
+                    continue
+                if obj != d["obj"]:
+                    d["obj"] = obj
+                    lines[i] = json.dumps(d, ensure_ascii=False) + "\n"
+                    ganti += 1
+            if ganti:
+                fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.writelines(lines)
+                os.replace(p + ".tmp", p)
+                n += ganti
+    print("jejak: %d baris lama disamarkan" % n, flush=True)
 
 
 def jejak_req(req, res):
@@ -5932,7 +6012,7 @@ def jejak_req(req, res):
     op = req.get("op")
     if op in JEJAK_SKIP:
         return
-    obj = " · ".join(str(req[k])[:60] for k in JEJAK_KEYS
+    obj = " · ".join(str(req[k])[:60] for k in JEJAK_KEYS + (("key",) if op in JEJAK_KEY_OPS else ())
                      if isinstance(req.get(k), (str, int)) and not isinstance(req.get(k), bool) and req.get(k) != "")
     err = res.get("error") if isinstance(res, dict) else None
     jejak(papan.OWNER, JEJAK_TXT.get(op, op), obj, "gagal: %s" % err if err else "ok",
@@ -5956,28 +6036,30 @@ def op_jejak_login(req):
 def op_jejak(req):
     cari = str(req.get("cari") or "").lower()[:80]
     via = str(req.get("via") or "")
-    out, more = [], False
-    for p in [JEJAK] + ["%s.%d" % (JEJAK, i) for i in range(1, JEJAK_KEEP + 1)]:
-        try:
-            with open(p, encoding="utf-8") as f:
-                lines = f.readlines()
-        except OSError:
-            continue
-        for ln in reversed(lines):
-            if cari and cari not in ln.lower():
-                continue
+
+    def baris(dasar):
+        for p in [dasar] + ["%s.%d" % (dasar, i) for i in range(1, JEJAK_KEEP + 1)]:
             try:
-                d = json.loads(ln)
-            except ValueError:
+                with open(p, encoding="utf-8") as f:
+                    lines = f.readlines()
+            except OSError:
                 continue
-            if via and not str(d.get("via", "")).startswith(via):
-                continue
-            if len(out) >= 300:
-                more = True
-                break
-            out.append(d)
-        if more:
+            for ln in reversed(lines):
+                if cari and cari not in ln.lower():
+                    continue
+                try:
+                    d = json.loads(ln)
+                    d["t"] = float(d["t"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if not via or str(d.get("via", "")).startswith(via):
+                    yield d
+    out, more = [], False
+    for d in heapq.merge(baris(JEJAK), baris(JEJAK_AGENT), key=lambda d: -d["t"]):
+        if len(out) >= 300:
+            more = True
             break
+        out.append(d)
     return {"items": out, "more": more}
 
 
@@ -6209,7 +6291,8 @@ BK_LOCAL = 3
 BK_WEEKS = 8
 BK_DEFAULT = {"aktif": False, "tujuan": "", "jam": "02:30", "harian": 14, "riwayat": [], "folder": {}, "uji": None}
 BK_NAME_RE = re.compile(r"^backup-(\d{8})-(\d{6})\.tar\.gpg$")
-bk = {"busy": "", "last_try": ""}
+bk = {"busy": "", "last_try": "", "mulai": 0, "lapor": 0}
+BK_MACET = 4 * 3600   # backup atau uji yang berjalan lebih lama dari ini dilaporkan
 bk_lock = threading.Lock()
 
 BK_SH = r'''
@@ -6533,9 +6616,19 @@ def bk_test():
         try:
             os.chown(dl, pw.pw_uid, pw.pw_gid)
             drive_do(user, "download", row["drive"], os.path.join(dl, "x.gpg"))
-            fd = os.open(os.path.join(dl, "x.gpg"), os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(os.path.join(dl, "x.gpg"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # FIFO: jangan menunggu
             with os.fdopen(fd, "rb") as a, open(got, "wb") as b:
-                shutil.copyfileobj(a, b)
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise Err("unduhan dari Google Drive bukan berkas biasa")
+                sisa = int(row["ukuran"])
+                while sisa >= 0:
+                    x = a.read(min(1 << 20, sisa + 1))
+                    if not x:
+                        break
+                    sisa -= len(x)
+                    b.write(x)
+            if sisa:
+                raise Err("ukuran unduhan dari Google Drive tidak sama dengan backup-nya")
         finally:
             shutil.rmtree(dl, ignore_errors=True)
         k, n = bk_verify(got, tmp)
@@ -6559,7 +6652,7 @@ def bk_start(kind):
     """Jalankan di latar; satu pekerjaan saja pada satu waktu."""
     if not bk_lock.acquire(blocking=False):
         raise Err("backup atau uji pemulihan sedang berjalan")
-    bk["busy"] = kind
+    bk["busy"], bk["mulai"] = kind, time.time()
 
     def go():
         try:
@@ -6644,7 +6737,11 @@ def aman_loop():
                 bk_start("backup")
                 bk["last_try"] = lt.strftime("%Y-%m-%d")
         except Err:
-            pass   # sedang ada backup/uji lain: dicoba lagi semenit kemudian
+            # sedang ada backup/uji lain: dicoba lagi semenit kemudian
+            if bk["busy"] and time.time() - bk["mulai"] > BK_MACET and bk["lapor"] != bk["mulai"]:
+                bk["lapor"] = bk["mulai"]
+                papan.notify("backup", "🔴 Backup terjadwal tidak bisa dimulai: %s sebelumnya belum selesai sejak %d jam lalu. "
+                                       "Periksa server." % (bk["busy"], (time.time() - bk["mulai"]) // 3600))
         except Exception as e:
             print("keamanan: galat pemeriksaan: %r" % (e,), flush=True)
         time.sleep(60)
@@ -6791,6 +6888,7 @@ def main():
     with papan.lock:
         papan.setelan_load()
         cli_ws_register()
+    jejak_bersih()
     papan.start()
     STARTED["v"] = True
     threading.Thread(target=kabar_loop, daemon=True).start()

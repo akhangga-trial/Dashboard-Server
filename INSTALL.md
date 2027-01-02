@@ -409,7 +409,7 @@ Setelah mengubah, jalankan ulang `bash kode/install.sh`.
 
 ## 12. Keamanan, ringkas
 
-- Login: password (disimpan sebagai hash PBKDF2-SHA256) dan kode autentikator. Percobaan login gagal berulang dikunci sementara.
+- Login: password (disimpan sebagai hash PBKDF2-SHA256) dan kode autentikator. Percobaan login gagal berulang dikunci sementara, per alamat dan secara keseluruhan; perangkat yang pernah berhasil login punya hitungan sendiri, jadi orang lain di alamat yang sama tidak bisa mengunci Anda. Lewat terowongan SSH semua user lokal server memakai alamat yang sama, jadi login pertama sekali dari perangkat Anda sebelum mengandalkannya.
 - Semua tindakan yang mengubah sesuatu hanya terbuka untuk login dengan kode HP, dan permintaan dari situs lain ditolak.
 - `agentd` berjalan sebagai root tetapi dikurung `ProtectSystem=strict` dan hanya menjalankan daftar perintah tetap. Berkas agent ditulis sebagai user pemilik agent, dan versi lamanya disimpan.
 - Halaman Pemasangan tidak menerima perintah bebas dari browser. Ia hanya menjalankan resep di `installer.py` atau perintah pasang skill resmi, dengan nama skill yang diperiksa ketat.

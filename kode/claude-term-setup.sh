@@ -23,6 +23,7 @@ cat > /usr/local/lib/claude-term/shell <<'SHELL_END'
 # Dijalankan ttyd untuk tiap tab browser: semua tab berbagi satu sesi tmux "term".
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 cd "$HOME"
+umask 022   # unit-nya memakai umask 0000 untuk soket ttyd; berkas di terminal tidak boleh ikut terbuka
 exec tmux new-session -A -s term "bash --rcfile /usr/local/lib/claude-term/bashrc -i"
 SHELL_END
 cat > /usr/local/lib/claude-term/bashrc <<'RC_END'
@@ -53,7 +54,7 @@ RuntimeDirectory=claude-term
 RuntimeDirectoryMode=0750
 # ttyd membuat soketnya sendiri (claude:claude 0660); setelah ada, root memberi grup srvdash
 # pada folder dan soket supaya layanan web dashboard bisa tersambung.
-ExecStartPost=+/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/claude-term/ttyd.sock ] && break; sleep 0.5; done; chgrp srvdash /run/claude-term /run/claude-term/ttyd.sock'
+ExecStartPost=+/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/claude-term/ttyd.sock ] && break; sleep 0.5; done; [ -S /run/claude-term/ttyd.sock ] && [ ! -L /run/claude-term/ttyd.sock ] || exit 1; chgrp -h srvdash /run/claude-term /run/claude-term/ttyd.sock'
 UMask=0000
 ExecStart=/usr/bin/ttyd -i /run/claude-term/ttyd.sock -b /claude-term -W -m 2 -P 20 \\
   -t "titleFixed=Terminal Claude" -t fontSize=14 -t disableLeaveAlert=true \\

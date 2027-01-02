@@ -12,6 +12,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -124,6 +125,11 @@ def op_list(req):
     return {"gateways": [public_gw(g) for g in load()], "kinds": KINDS}
 
 
+def asal(url):
+    u = urllib.parse.urlsplit(url)
+    return u.scheme, u.hostname, u.port or {"http": 80, "ws": 80, "https": 443, "wss": 443}.get(u.scheme)
+
+
 def op_save(req):
     """Tambah atau ubah satu gateway. Token kosong saat mengubah = token lama dipakai."""
     kind, label = req.get("kind"), str(req.get("label") or "").strip()
@@ -148,6 +154,8 @@ def op_save(req):
     g = dict(old or {"key": key, "added": time.time()}, kind=kind, label=label, url=url)
     if token:
         g["token"] = token.strip()
+    elif old is not None and asal(old["url"]) != asal(url):
+        raise Err("alamatnya berubah; isi lagi token / API key untuk alamat baru itu")
     if not g.get("token"):
         raise Err("isi token / API key")
     if req.get("test", True):
@@ -186,6 +194,10 @@ def op_test(req):
 
 # ------------------------------------------------------------------ transport
 
+OC_STDIN = ('const a=JSON.parse(require("fs").readFileSync(0,"utf8")),p=process.argv[1];'
+            'process.argv=[process.execPath,p,...a];import(require("url").pathToFileURL(p))')
+
+
 def oc_call(g, method, params=None, timeout=30):
     """Satu panggilan metode gateway OpenClaw. Token lewat lingkungan proses, bukan argumen."""
     if not re.match(r"^[a-z][a-zA-Z.]{1,60}$", method):
@@ -202,11 +214,18 @@ def oc_call(g, method, params=None, timeout=30):
     env = {"HOME": OC_HOME, "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8",
            "OPENCLAW_GATEWAY_URL": g["url"], "OPENCLAW_GATEWAY_TOKEN": g.get("token") or "",
            "NO_COLOR": "1"}
-    cmd = ["openclaw", "gateway", "call", method, "--json", "--timeout", str(int(timeout * 1000)),
-           "--params", json.dumps(params or {})]
+    args = ["gateway", "call", method, "--json", "--timeout", str(int(timeout * 1000)), "--params", json.dumps(params or {})]
+    # Isi chat dan berkas ada di params. Argumen proses terlihat semua user lokal, jadi bila openclaw berupa
+    # skrip Node, argumennya dikirim lewat stdin dan baru dipasang di dalam prosesnya.
+    prog = os.path.realpath(shutil.which("openclaw", path=env["PATH"]) or "openclaw")
+    if prog.endswith((".mjs", ".js")):
+        cmd, data = ["node", "-e", OC_STDIN, prog], json.dumps(args).encode("utf-8")
+        env["OPENCLAW_NO_RESPAWN"] = "1"
+    else:
+        cmd, data = ["openclaw"] + args, None
     try:
         with _oc_sem:
-            r = papan.jalankan(cmd, env=env, cwd=OC_HOME, timeout=timeout + 45, **kw)
+            r = papan.jalankan(cmd, input=data, env=env, cwd=OC_HOME, timeout=timeout + 45, **kw)
     except subprocess.TimeoutExpired:
         raise Err("gateway %s tidak menjawab" % (g.get("label") or g["key"]))
     except FileNotFoundError:

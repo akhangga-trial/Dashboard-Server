@@ -33,6 +33,8 @@ STATUS = "/run/server-dash/status.json"
 CTL_SOCK = os.environ.get("SD_SOCK", "/run/server-dash-ctl/ctl.sock")
 SESSION_TTL = 7 * 24 * 3600
 MAX_FAILS = 5
+MAX_FAILS_SEMUA = 50          # dari semua alamat sekaligus, untuk perangkat yang belum dikenal
+ALAT_TTL = 180 * 24 * 3600    # lama perangkat diingat setelah login berhasil
 LOCK_WINDOW = 15 * 60
 MAX_JSON = 700 * 1024
 # Papan Tugas: lampiran dibaca langsung dari sini (root:srvdash, hanya baca); unggahan ditulis
@@ -63,11 +65,11 @@ PROXIES = {
     # user claude dan srvdash. Butuh login kedua (lihat TERM_* di bawah).
     "/claude-term": {"unix": os.environ.get("SD_TERM_SOCK", "/run/claude-term/ttyd.sock"),
                      "strip": False, "name": "Terminal Claude", "unit": "claude-term",
-                     "frame": None, "term": True},
+                     "frame": "DENY", "term": True},
     # Terminal SSH (ttyd -> "login as:" -> ssh 127.0.0.1). Tanpa login kedua: SSH sendiri
     # yang meminta user dan password.
     "/ssh-term": {"unix": os.environ.get("SD_SSH_TERM_SOCK", "/run/ssh-term/ttyd.sock"),
-                  "strip": False, "name": "Terminal SSH", "unit": "ssh-term", "frame": None},
+                  "strip": False, "name": "Terminal SSH", "unit": "ssh-term", "frame": "DENY"},
 }
 # Login kedua untuk Terminal Claude: akun terdaftar (nama, password, kode autentikator sendiri),
 # dibuat root dengan `claude-term-user add NAMA`. Sesi terminal terikat ke sesi dashboard.
@@ -315,11 +317,47 @@ TERM_MSG = {"1": "Nama, password, atau kode salah.", "2": "Terlalu banyak percob
             "3": "Belum ada akun terdaftar. Root perlu menjalankan: claude-term-user add NAMA"}
 
 
-def locked(ip, now):
+def coba(key, now, semua=False):
+    """Pesan satu percobaan login SEBELUM password diperiksa, supaya permintaan bersamaan tidak lolos dari
+    batas. False bila batasnya sudah habis. Percobaan yang berhasil dihapus lagi dengan berhasil()."""
     with lock:
-        lst = [t for t in fails.get(ip, []) if now - t < LOCK_WINDOW]
-        fails[ip] = lst
-        return len(lst) >= MAX_FAILS
+        for k in [k for k, v in fails.items() if not v or now - v[-1] >= LOCK_WINDOW]:
+            del fails[k]
+        for k, maks in ((key, MAX_FAILS),) + ((("semua", MAX_FAILS_SEMUA),) if semua else ()):
+            fails[k] = [t for t in fails.get(k, []) if now - t < LOCK_WINDOW]
+            if len(fails[k]) >= maks:
+                return False
+        fails[key].append(now)
+        if semua:
+            fails["semua"].append(now)
+        return True
+
+
+def berhasil(key, now):
+    """Dipanggil dengan `lock` dipegang."""
+    fails.pop(key, None)
+    if now in fails.get("semua", []):
+        fails["semua"].remove(now)
+
+
+def alat_tanda(isi):
+    return hmac.new(sidik().encode(), b"alat:" + isi.encode(), hashlib.sha256).hexdigest()
+
+
+def alat_baru(now):
+    """Tanda perangkat yang pernah login. Ia tidak memberi akses apa pun: hanya memberi hitungan percobaan
+    sendiri, supaya orang lain di alamat yang sama (proxy, terowongan SSH) tidak bisa mengunci pemilik.
+    Ditandatangani dengan data password + kode HP, jadi batal sendiri begitu salah satunya diganti."""
+    isi = "%d.%s" % (now + ALAT_TTL, secrets.token_hex(12))
+    return isi + "." + alat_tanda(isi)
+
+
+def alat_cek(v, now):
+    isi, _, tanda = (v or "").rpartition(".")
+    exp, _, rid = isi.partition(".")
+    if not re.match(r"^[0-9]{1,12}$", exp) or not rid or not tanda.isascii() or not hmac.compare_digest(tanda, alat_tanda(isi)):
+        return None
+    return rid if int(exp) > now else None
 
 
 def ctl(req):
@@ -468,12 +506,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def redirect(self, where, extra=()):
         self.send_body(303, b"", extra=[("Location", where)] + list(extra))
 
-    def token(self):
+    def cookie(self, nama):
         for part in self.headers.get("Cookie", "").split(";"):
             k, _, v = part.strip().partition("=")
-            if k == "sd_session":
+            if k == nama:
                 return v
         return None
+
+    def token(self):
+        return self.cookie("sd_session")
 
     def handle_one_request(self):
         c = getattr(self.server, "conns", {}).get(self.client_address)
@@ -1078,25 +1119,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not self.same_origin():
                 return self.send_body(400, b"Permintaan ditolak", "text/plain; charset=utf-8")
             key = "term:" + ip
-            if locked(key, now):
-                print("login terminal ditolak (terkunci) dari", ip, flush=True)
-                return self.redirect("/claude-term-login?e=2")
             if not os.path.exists(TERM_USERS):
                 return self.redirect("/claude-term-login?e=3")
+            if not coba(key, now):
+                print("login terminal ditolak (terkunci) dari", ip, flush=True)
+                return self.redirect("/claude-term-login?e=2")
             form = urllib.parse.parse_qs(body)
             sd = sidik_term(form.get("name", [""])[0].strip())
             name = term_check(form.get("name", [""])[0].strip(), form.get("password", [""])[0],
                               form.get("code", [""])[0], now)
             if not name:
                 time.sleep(0.7)
-                with lock:
-                    fails.setdefault(key, []).append(now)
                 print("login terminal gagal dari", ip, flush=True)
                 note_login(ip, False, "?", "Terminal Claude")
                 return self.redirect("/claude-term-login?e=1")
             tok = secrets.token_urlsafe(32)
             with lock:
-                fails.pop(key, None)
+                berhasil(key, now)
                 for k in [k for k, v in term_sessions.items() if v[0] < now]:
                     del term_sessions[k]
                 term_sessions[tok] = (now + TERM_TTL, name, self.token(), sd)
@@ -1117,13 +1156,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.redirect("/login", [("Set-Cookie", "sd_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")])
 
         if path == "/login":
-            if locked(ip, now):
+            alat = alat_cek(self.cookie("sd_alat"), now)
+            key = "alat:" + alat if alat else ip
+            if not coba(key, now, semua=not alat):
                 print("login ditolak (terkunci) dari", ip, flush=True)
                 return self.redirect("/login?e=2")
             form = urllib.parse.parse_qs(body)
             sd = sidik()
             ok = check_password(form.get("password", [""])[0])
             if ok is None:
+                with lock:
+                    berhasil(key, now)
                 return self.redirect("/login?e=3")
             secret = totp_secret()
             if secret:
@@ -1131,21 +1174,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ok = ok and check_totp(secret, form.get("code", [""])[0], now)
             if not ok:
                 time.sleep(0.7)
-                with lock:
-                    fails.setdefault(ip, []).append(now)
                 print("login gagal dari", ip, flush=True)
                 note_login(ip, False, "?")
                 return self.redirect("/login?e=1")
             tok = secrets.token_urlsafe(32)
             with lock:
-                fails.pop(ip, None)
+                berhasil(key, now)
                 for k in [k for k, v in sessions.items() if v[0] < now]:
                     del sessions[k]
                 sessions[tok] = (now + SESSION_TTL, bool(secret), sd)
             note_login(ip, True)
             print("login berhasil dari", ip, "(dengan kode HP)" if secret else "(tanpa kode HP, hanya tampilan)", flush=True)
             cookie = "sd_session=%s; Path=/; Max-Age=%d; HttpOnly; Secure; SameSite=Strict" % (tok, SESSION_TTL)
-            return self.redirect("/", [("Set-Cookie", cookie)])
+            ingat = "sd_alat=%s; Path=/login; Max-Age=%d; HttpOnly; Secure; SameSite=Strict" % (alat_baru(now), ALAT_TTL)
+            return self.redirect("/", [("Set-Cookie", cookie), ("Set-Cookie", ingat)])
 
         self.send_body(404, b"Tidak ditemukan", "text/plain; charset=utf-8")
 

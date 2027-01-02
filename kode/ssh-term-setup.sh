@@ -49,7 +49,7 @@ DynamicUser=yes
 # Folder soket bergrup srvdash, 0750: hanya layanan web dashboard yang bisa mencapai soketnya.
 RuntimeDirectory=ssh-term
 RuntimeDirectoryMode=0750
-ExecStartPost=+/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/ssh-term/ttyd.sock ] && break; sleep 0.5; done; chgrp srvdash /run/ssh-term /run/ssh-term/ttyd.sock'
+ExecStartPost=+/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/ssh-term/ttyd.sock ] && break; sleep 0.5; done; [ -S /run/ssh-term/ttyd.sock ] && [ ! -L /run/ssh-term/ttyd.sock ] || exit 1; chgrp -h srvdash /run/ssh-term /run/ssh-term/ttyd.sock'
 UMask=0000
 ExecStart=/usr/bin/ttyd -i /run/ssh-term/ttyd.sock -b /ssh-term -W -m 4 -P 20 \
   -t "titleFixed=Terminal SSH" -t fontSize=14 -t disableLeaveAlert=true \

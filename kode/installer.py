@@ -31,6 +31,9 @@ APT = ("export DEBIAN_FRONTEND=noninteractive; "
        "apt-get -o DPkg::Lock::Timeout=300 update -q && "
        "apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends %s")
 
+# Folder unduhan baru milik root untuk tiap langkah: nama tetap di /tmp bisa disiapkan lebih dulu oleh user lain.
+TMPD = "T=$(mktemp -d) && trap 'rm -rf \"$T\"' EXIT && chmod 755 \"$T\" && "
+
 
 # agentd hanya bisa menulis ke /home/<user> yang sudah ada saat ia mulai, jadi dinyalakan ulang
 # setelah user agent baru dibuat. --no-block supaya pekerjaan ini sempat mencatat hasilnya.
@@ -65,8 +68,8 @@ TOOLS = [
     {"id": "node", "name": "Node.js (LTS)",
      "desc": "Node.js versi LTS dari repositori NodeSource. Wajib untuk OpenClaw.",
      "cmds": ["node", "npm"], "ver": "node --version", "needs": ["curl"],
-     "steps": [(None, "curl -fsSL https://deb.nodesource.com/setup_lts.x -o /tmp/nodesource_setup.sh && "
-                      "bash /tmp/nodesource_setup.sh && rm -f /tmp/nodesource_setup.sh && " + APT % "nodejs")]},
+     "steps": [(None, TMPD + "curl -fsSL https://deb.nodesource.com/setup_lts.x -o \"$T/setup.sh\" && "
+                      "bash \"$T/setup.sh\" && " + APT % "nodejs")]},
     {"id": "ffmpeg", "name": "FFmpeg",
      "desc": "Olah audio dan video (memotong, mengubah format, render). Dipakai skill media.",
      "cmds": ["ffmpeg"], "ver": "ffmpeg -version | head -1",
@@ -74,8 +77,8 @@ TOOLS = [
     {"id": "chrome", "name": "Google Chrome",
      "desc": "Browser untuk alat browser agent (membuka situs, mengisi formulir, tangkapan layar). Hanya untuk server amd64.",
      "cmds": ["google-chrome"], "ver": "google-chrome --version", "arch": "amd64", "needs": ["curl"],
-     "steps": [(None, "curl -fsSL -o /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && "
-                      + APT % "/tmp/chrome.deb" + " && rm -f /tmp/chrome.deb")]},
+     "steps": [(None, TMPD + "curl -fsSL -o \"$T/chrome.deb\" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && "
+                      + APT % "\"$T/chrome.deb\"")]},
     {"id": "firefox", "name": "Firefox",
      "desc": "Browser Firefox dari repositori resmi Mozilla (bukan snap). Alternatif bila server bukan amd64.",
      "cmds": ["firefox"], "ver": "firefox --version", "needs": ["curl"],
@@ -103,7 +106,7 @@ TOOLS = [
      "next": ["sudo -iu openclaw openclaw onboard --install-daemon"]},
     {"id": "hermes", "name": "Hermes Agent",
      "desc": "Agent Hermes dari Nous Research, dipasang dengan pemasang resminya untuk user hermes. Setelah terpasang, jalankan penyiapan awal di terminal.",
-     "path": "/home/hermes/.local/bin/hermes", "ver_file": "/home/hermes/.hermes/hermes-agent/install-stamp.json",
+     "path": "/home/hermes/.local/bin/hermes", "ver_user": "hermes", "ver_file": "/home/hermes/.hermes/hermes-agent/install-stamp.json",
      "needs": [],
      "steps": [(None, APT % "git curl ca-certificates libatomic1 ripgrep ffmpeg xz-utils"),
                (None, ensure_user("hermes")),
@@ -150,8 +153,8 @@ TOOLS = [
     {"id": "duckdb", "name": "DuckDB", "group": "data",
      "desc": "Query SQL langsung ke CSV, Excel, JSON, dan Parquet besar tanpa server database. Cepat dan hemat RAM.",
      "cmds": ["duckdb"], "ver": "duckdb --version", "needs": ["curl", "unzip"],
-     "steps": [(None, "curl -fsSL -o /tmp/duckdb.zip https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-$(dpkg --print-architecture).zip && "
-                      "unzip -o /tmp/duckdb.zip -d /usr/local/bin && chmod 755 /usr/local/bin/duckdb && rm -f /tmp/duckdb.zip && duckdb --version")],
+     "steps": [(None, TMPD + "curl -fsSL -o \"$T/duckdb.zip\" https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-$(dpkg --print-architecture).zip && "
+                      "unzip -o \"$T/duckdb.zip\" -d /usr/local/bin && chmod 755 /usr/local/bin/duckdb && duckdb --version")],
      "latest": "curl -fsSL https://api.github.com/repos/duckdb/duckdb/releases/latest | jq -r .tag_name | sed s/^v//"},
     {"id": "uv", "name": "uv", "group": "data",
      "desc": "Pengelola Python yang cepat: agent bisa membuat lingkungan terpisah per proyek tanpa mengotori Python sistem.",
@@ -198,8 +201,8 @@ TOOLS = [
     {"id": "rclone", "name": "rclone", "group": "penghubung",
      "desc": "Sinkron folder server dengan Google Drive dan penyimpanan lain. Pemasang resmi rclone. Login dilakukan di terminal.",
      "cmds": ["rclone"], "ver": "rclone version | head -1", "needs": ["curl", "unzip"],
-     "steps": [(None, "curl -fsSL https://rclone.org/install.sh -o /tmp/rclone-install.sh && "
-                      "{ bash /tmp/rclone-install.sh; rc=$?; rm -f /tmp/rclone-install.sh; [ $rc -eq 0 ] || [ $rc -eq 3 ]; }")],
+     "steps": [(None, TMPD + "curl -fsSL https://rclone.org/install.sh -o \"$T/install.sh\" && "
+                      "{ bash \"$T/install.sh\"; rc=$?; [ $rc -eq 0 ] || [ $rc -eq 3 ]; }")],
      "latest": "curl -fsSL https://downloads.rclone.org/version.txt | sed 's/.*v//'",
      "next": ["sudo -iu hermes rclone config"]},
     {"id": "gh", "name": "GitHub CLI", "group": "penghubung",
@@ -308,7 +311,12 @@ def skill_cmd(req):
 DASH_UPDATE = r"""set -uo pipefail
 R=$(head -n1 /etc/server-dash/repo 2>/dev/null) || { echo "Lokasi repo dashboard tidak tercatat."; exit 1; }
 cd "$R" || exit 1
-[ -d .git ] && [ "$(stat -c %u .git)" = 0 ] || { echo "Folder $R bukan repo git milik root."; exit 1; }
+[ -d .git ] || { echo "Folder $R bukan repo git."; exit 1; }
+P=$(pwd -P)/.git
+while :; do
+  [ "$(stat -c %u "$P")" = 0 ] && [ $(( 0$(stat -c %a "$P") & 022 )) = 0 ] || { echo "$P bukan milik root atau bisa ditulis user lain; perbarui manual."; exit 1; }
+  [ "$P" = / ] && break; P=$(dirname "$P")
+done
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "Ada perubahan lokal di $R. Simpan atau buang dulu (git status), lalu ulangi."; exit 1
 fi
