@@ -3391,7 +3391,6 @@ MCP_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 CUSTOM_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]+(/[A-Za-z0-9._~%!$&'()*+,;=:@/?#-]*)?$")
 KEY_RE = re.compile(r"^[\x21-\x7e]{8,600}$")
-HM_OPTIONAL_MCPS = HM_HOME + "/hermes-agent/optional-mcps"
 
 # Penyedia model. hm/oc: cara login per sistem -> id penyedia di sistem itu.
 PROVIDERS = [
@@ -3471,10 +3470,144 @@ GEMINI_PLUGIN_WARN = [
 OC_PROV_TILE = {"longcat": "longcat", "opencode": "opencode", "nvidia": "nvidia", "groq": "groq","anthropic": "claude", "claude-cli": "claude", "openai": "openai", "google": "gemini",
                 "openrouter": "openrouter", "deepseek": "deepseek"}
 
+# Katalog MCP bawaan Hermes dihapus dari Hermes (commit a789234d31), jadi daftarnya disimpan di sini: (nama, login, alamat,
+# keterangan). Alamat dicek 2 Jan 2027. Tidak ikut: asana (client harus didaftarkan manual), wolfram (server menjawab 503),
+# n8n dan unreal-engine (alamatnya milik pemasang).
+MCP_HERMES = [
+    ("airtable", "oauth", "https://mcp.airtable.com/mcp",
+     "Bases, tables, and records from your Airtable workspace."),
+    ("algolia", "oauth", "https://mcp.algolia.com/mcp",
+     "Algolia search: indices, analytics, and settings (read-only)."),
+    ("alltrails", "none", "https://www.alltrails.com/mcp",
+     "AllTrails: find hikes and trails with reviews and ratings."),
+    ("amplitude", "oauth", "https://mcp.amplitude.com/mcp",
+     "Amplitude analytics: charts, dashboards, experiments, flags."),
+    ("atlassian", "oauth", "https://mcp.atlassian.com/v1/mcp/authv2",
+     "Jira issues and Confluence pages via Atlassian's hosted remote MCP."),
+    ("attio", "oauth", "https://mcp.attio.com/mcp",
+     "CRM records, lists, and notes in Attio."),
+    ("aws-knowledge", "none", "https://knowledge-mcp.global.api.aws",
+     "Authoritative AWS docs, API references, and best practices."),
+    ("betterstack", "oauth", "https://mcp.betterstack.com",
+     "Better Stack: logs, uptime monitors, incidents, and status pages."),
+    ("buildkite", "oauth", "https://mcp.buildkite.com/mcp",
+     "CI/CD pipelines, builds, and test results from Buildkite."),
+    ("calendly", "oauth", "https://mcp.calendly.com",
+     "Scheduling links, events, and invitees from Calendly."),
+    ("canva", "oauth", "https://mcp.canva.com/mcp",
+     "Create, search, and manage Canva designs."),
+    ("circleci", "oauth", "https://mcp.circleci.com/v1/mcp",
+     "CircleCI: diagnose build failures, read logs, rerun workflows."),
+    ("clickup", "oauth", "https://mcp.clickup.com/mcp",
+     "Tasks, docs, and workspaces in ClickUp."),
+    ("close", "oauth", "https://mcp.close.com/mcp",
+     "Sales CRM: leads, opportunities, calls, and emails."),
+    ("cloudflare", "oauth", "https://mcp.cloudflare.com/mcp?codemode=false",
+     "Full Cloudflare API access via the official remote MCP."),
+    ("cloudinary", "oauth", "https://asset-management.mcp.cloudinary.com/mcp",
+     "Upload, search, and transform media assets in Cloudinary."),
+    ("comfy-cloud", "oauth", "https://cloud.comfy.org/mcp",
+     "Generate images, video, audio, and 3D on Comfy Cloud."),
+    ("context7", "none", "https://mcp.context7.com/mcp",
+     "Up-to-date, version-specific library docs and code examples."),
+    ("craft", "oauth", "https://mcp.craft.do/my/mcp",
+     "Craft: structured docs, tasks, and personal knowledge base."),
+    ("datadog", "oauth", "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp",
+     "Logs, monitors, dashboards, and incidents from Datadog."),
+    ("deepwiki", "none", "https://mcp.deepwiki.com/mcp",
+     "Ask questions about any public GitHub repo (Devin's DeepWiki)."),
+    ("dropbox", "oauth", "https://mcp.dropbox.com/mcp",
+     "Search, read, and manage files in Dropbox."),
+    ("figma", "oauth", "https://mcp.figma.com/mcp",
+     "Official Figma remote MCP — design context, Code Connect, and write-to-canvas via https://mcp.figma.com/mcp (OAuth)."),
+    ("fireflies", "oauth", "https://api.fireflies.ai/mcp",
+     "Meeting transcripts, summaries, and action items."),
+    ("gamma", "oauth", "https://mcp.gamma.app/mcp",
+     "Gamma: generate and edit AI presentations, docs, and sites."),
+    ("gitlab", "oauth", "https://gitlab.com/api/v4/mcp",
+     "GitLab: issues, merge requests, pipelines, and repo context."),
+    ("globalping", "oauth", "https://mcp.globalping.dev/mcp",
+     "Ping, traceroute, DNS, and HTTP tests from global probes."),
+    ("grafana", "oauth", "https://mcp.grafana.com/mcp",
+     "Query metrics, logs, dashboards, alerts, and incidents from Grafana Cloud."),
+    ("hugging_face", "oauth", "https://huggingface.co/mcp",
+     "Models, datasets, Spaces, and papers from the Hugging Face Hub."),
+    ("indeed", "oauth", "https://mcp.indeed.com/claude/mcp",
+     "Search jobs and listings on Indeed."),
+    ("intercom", "oauth", "https://mcp.intercom.com/mcp",
+     "Conversations, tickets, and customer data from Intercom."),
+    ("kiwi", "none", "https://mcp.kiwi.com",
+     "Kiwi.com flight search: itineraries with direct booking links."),
+    ("klaviyo", "oauth", "https://mcp.klaviyo.com/mcp?core-tools-only=true&disable-tools-with-user-generated-content=true",
+     "Klaviyo marketing: campaigns, flows, segments, and reporting."),
+    ("linear", "oauth", "https://mcp.linear.app/mcp",
+     "Find, create, and update Linear issues, projects, and comments."),
+    ("microsoft-learn", "none", "https://learn.microsoft.com/api/mcp",
+     "Official Microsoft, Azure, and .NET docs and code samples."),
+    ("miro", "oauth", "https://mcp.miro.com/",
+     "Read and edit Miro boards, diagrams, and frames."),
+    ("mixpanel", "oauth", "https://mcp.mixpanel.com/mcp",
+     "Mixpanel analytics: events, funnels, retention, dashboards."),
+    ("monday", "oauth", "https://mcp.monday.com/mcp",
+     "Boards, items, docs, and workflows in monday.com."),
+    ("motherduck", "oauth", "https://api.motherduck.com/mcp",
+     "MotherDuck: query DuckDB cloud warehouses with SQL."),
+    ("neon", "oauth", "https://mcp.neon.tech/mcp",
+     "Neon serverless Postgres: projects, branches, and SQL."),
+    ("netlify", "oauth", "https://netlify-mcp.netlify.app/mcp",
+     "Sites, deploys, and env vars via Netlify's hosted MCP."),
+    ("notion", "oauth", "https://mcp.notion.com/mcp",
+     "Pages and databases from your Notion workspace."),
+    ("paypal", "oauth", "https://mcp.paypal.com/sse",
+     "Payments, invoices, and subscriptions via PayPal's hosted MCP."),
+    ("plaid", "oauth", "https://api.dashboard.plaid.com/mcp/",
+     "Plaid dashboard: integrations, Items, and usage debugging."),
+    ("postman", "oauth", "https://mcp.postman.com/minimal",
+     "Postman workspaces, collections, environments, and APIs."),
+    ("prisma-postgres", "oauth", "https://mcp.prisma.io/mcp",
+     "Create and manage Prisma Postgres databases."),
+    ("railway", "oauth", "https://mcp.railway.com",
+     "Railway: projects, services, deployments, and environments."),
+    ("rentahuman", "oauth", "https://rentahuman.ai/api/mcp",
+     "Find people and manage real-world work through RentAHuman."),
+    ("robinhood", "oauth", "https://agent.robinhood.com/mcp/trading",
+     "Robinhood agentic trading: portfolio, balances, and orders."),
+    ("semgrep", "oauth", "https://mcp.semgrep.ai/mcp",
+     "Scan code for security vulnerabilities with Semgrep."),
+    ("sentry", "oauth", "https://mcp.sentry.dev/mcp",
+     "Issues, stack traces, and error context from Sentry."),
+    ("square", "oauth", "https://mcp.squareup.com/sse",
+     "Catalog, orders, and payments via Square's hosted MCP."),
+    ("strava", "oauth", "https://mcp.strava.com/mcp",
+     "Strava: activities, fitness trends, training load (read-only)."),
+    ("stripe", "oauth", "https://mcp.stripe.com",
+     "Payments, customers, and invoices via Stripe's hosted MCP."),
+    ("supabase", "oauth", "https://mcp.supabase.com/mcp",
+     "Database, auth, and storage from your Supabase projects."),
+    ("todoist", "oauth", "https://ai.todoist.net/mcp",
+     "Manage Todoist tasks and projects."),
+    ("trivago", "none", "https://mcp.trivago.com/mcp",
+     "trivago hotel search: compare prices by city and dates."),
+    ("twelve-data", "oauth", "https://mcp.twelvedata.com/mcp",
+     "Stocks, forex, and crypto market data from Twelve Data."),
+    ("twilio-docs", "none", "https://mcp.twilio.com/docs",
+     "Twilio developer docs search (public beta, read-only)."),
+    ("vercel", "oauth", "https://mcp.vercel.com",
+     "Deployments, logs, and projects via Vercel's hosted MCP."),
+    ("webflow", "oauth", "https://mcp.webflow.com/mcp",
+     "Sites, CMS collections, and pages via Webflow's hosted MCP."),
+    ("wordpress-com", "oauth", "https://public-api.wordpress.com/wpcom/v2/mcp/v1",
+     "WordPress.com: posts, pages, drafts, stats, and comments."),
+]
 # MCP tambahan di luar katalog Hermes (dicek dari sumber resmi masing-masing, 28 Nov 2026).
 MCP_EXTRA = [
     {"name": "higgsfield", "title": "Higgsfield", "desc": "Generate video dan gambar AI di akun Higgsfield (butuh langganan berbayar).",
      "url": "https://mcp.higgsfield.ai/mcp", "auth": "oauth", "group": "Desain dan video"},
+    # ElevenLabs hanya menerima client lewat dokumen metadata (CIMD), tanpa pendaftaran otomatis. Hermes punya dokumen
+    # itu, OpenClaw 2026.12.24 tidak.
+    {"name": "elevenlabs", "title": "ElevenLabs", "desc": "Buat suara, gambar, dan video AI di akun ElevenLabs (server resmi). "
+     "Pemakaian memotong kredit akun. Di halaman izin, setujui yang diperlukan saja.",
+     "url": "https://api.elevenlabs.io/v1/mcp", "auth": "oauth", "hm_only": True, "group": "Desain dan video"},
     {"name": "playwright", "title": "Playwright", "desc": "Kendalikan browser: buka halaman, klik, isi formulir, tangkapan layar. Butuh Node dan Chrome.",
      "command": "npx", "args": ["-y", "@playwright/mcp@latest", "--headless"], "group": "Riset dan web"},
     {"name": "fetch", "title": "Fetch", "desc": "Ambil isi satu halaman web sebagai teks (server resmi modelcontextprotocol). Butuh uv.",
@@ -4214,33 +4347,11 @@ def op_conn_custom_test(req):
 
 
 # ---- MCP ----
-def hm_catalog():
-    out = []
-    for n in lsjson("hermes", "lsdir", HM_OPTIONAL_MCPS)[:200]:
-        try:
-            m = yaml.safe_load(read_file("hermes", os.path.join(HM_OPTIONAL_MCPS, n, "manifest.yaml"))) or {}
-        except (Err, yaml.YAMLError):
-            continue
-        if not isinstance(m, dict):
-            continue
-        m = {k: v for k, v in m.items() if k not in ("name", "description") or isinstance(v, str)}
-        tr = m.get("transport") if isinstance(m.get("transport"), dict) else {}
-        name = str(m.get("name") or n)
-        if not MCP_NAME_RE.match(name):
-            continue
-        e = {"name": name, "title": name.replace("_", " ").replace("-", " ").title(),
-             "desc": " ".join(str(m.get("description") or "").split())[:300],
-             "auth": str((m["auth"] if isinstance(m.get("auth"), dict) else {}).get("type") or "none")[:20], "official": True, "source": "hermes",
-             "group": MCP_GROUP.get(name, "Lainnya")}
-        if tr.get("type") in ("http", "sse") and isinstance(tr.get("url"), str) and URL_RE.match(tr["url"]):
-            e["url"] = tr["url"]
-        elif tr.get("type") == "stdio":
-            e["stdio"] = True
-        else:
-            continue
-        out.append(e)
+def mcp_catalog():
+    out = [{"name": n, "title": n.replace("_", " ").replace("-", " ").title(), "desc": desc, "auth": auth, "url": url,
+            "official": True, "group": MCP_GROUP.get(n, "Lainnya")} for n, auth, url, desc in MCP_HERMES]
     for x in MCP_EXTRA:
-        e = dict(x, official=True, source="extra")
+        e = dict(x, official=True)
         e.setdefault("auth", "env" if x.get("env_key") else "none")
         out.append(e)
     return out
@@ -4258,7 +4369,7 @@ def build_mcp(hc, oc):
             s = servers.setdefault(name, {"name": name, "hermes": None, "openclaw": None})
             s["openclaw"] = {"url": str(v.get("url") or "")[:200], "command": str(v.get("command") or "")[:80],
                              "auth": str(v.get("auth") or ""), "enabled": v.get("enabled", True) is not False}
-    cat = hm_catalog()
+    cat = mcp_catalog()
     byname = {c["name"]: c for c in cat}
     for s in servers.values():
         c = byname.get(s["name"]) or MCP_KNOWN.get(s["name"])
@@ -4274,7 +4385,7 @@ def mcp_spec(req):
     name = req.get("name")
     if not isinstance(name, str) or not MCP_NAME_RE.match(name):
         raise Err("nama: huruf kecil, angka, - dan _, diawali huruf, maks. 40")
-    c = next((x for x in hm_catalog() if x["name"] == name), None) if req.get("catalog") else None
+    c = next((x for x in mcp_catalog() if x["name"] == name), None) if req.get("catalog") else None
     if req.get("catalog"):
         if not c:
             raise Err("tidak ada di katalog")
@@ -4300,6 +4411,8 @@ def op_mcp_add(req):
     targets = req.get("targets")
     if not isinstance(targets, list) or not targets or any(t not in SYSTEMS for t in targets):
         raise Err("pilih Hermes, OpenClaw, atau keduanya")
+    if spec.get("hm_only") and "openclaw" in targets:
+        raise Err("server ini hanya tersedia untuk Hermes")
     secret = req.get("secret")
     if (env_key or spec.get("auth") == "header") and (not isinstance(secret, str) or not KEY_RE.match(secret.strip())):
         raise Err("key/token wajib diisi")
@@ -4307,32 +4420,25 @@ def op_mcp_add(req):
     done = []
     with wlock:
         if "hermes" in targets:
-            if spec.get("stdio"):
-                raise Err("server ini dipasang lewat katalog Hermes saja")
-            if spec.get("source") == "hermes":
-                r = hm_cli("hermes mcp install %s" % name, timeout=180)
+            cfg = {"enabled": True}
+            if spec.get("url"):
+                cfg["url"] = spec["url"]
+                if spec.get("auth") == "oauth":
+                    cfg["auth"] = "oauth"
+                elif spec.get("auth") == "header":
+                    ev = env_name("mcp-" + name)
+                    set_env_line(ev, secret)
+                    cfg["headers"] = {"Authorization": "Bearer ${%s}" % ev}
             else:
-                cfg = {"enabled": True}
-                if spec.get("url"):
-                    cfg["url"] = spec["url"]
-                    if spec.get("auth") == "oauth":
-                        cfg["auth"] = "oauth"
-                    elif spec.get("auth") == "header":
-                        ev = env_name("mcp-" + name)
-                        set_env_line(ev, secret)
-                        cfg["headers"] = {"Authorization": "Bearer ${%s}" % ev}
-                else:
-                    cfg["command"], cfg["args"] = spec["command"], spec["args"]
-                    if env_key:
-                        set_env_line(env_key, secret)
-                        cfg["env"] = {env_key: "${%s}" % env_key}
-                r = hm_cli(HM_ENV + "hermes config set mcp_servers.%s %s" % (name, shlex.quote(json.dumps(cfg))),
-                           timeout=60)
+                cfg["command"], cfg["args"] = spec["command"], spec["args"]
+                if env_key:
+                    set_env_line(env_key, secret)
+                    cfg["env"] = {env_key: "${%s}" % env_key}
+            r = hm_cli(HM_ENV + "hermes config set mcp_servers.%s %s" % (name, shlex.quote(json.dumps(cfg))),
+                       timeout=60)
             hm_ok(r, "tambah MCP Hermes")
             done.append("Hermes")
         if "openclaw" in targets:
-            if spec.get("stdio"):
-                raise Err("server ini hanya tersedia untuk Hermes")
             cfg = {}
             if spec.get("url"):
                 cfg = {"url": spec["url"], "transport": "streamable-http"}
